@@ -162,7 +162,6 @@ class RunMpispawn(Run):
         self.comm.Barrier()
         return 0
 
-
 class RunMpispawnReady(Run):
     """
     Invoker via mpi_comm_spawn for solvers which is MPI_Comm_spawn-ready
@@ -717,7 +716,7 @@ class Runner:
             raise ValueError(msg)
         self.perturb = perturb
 
-    def submit(self, structure, output_dir):
+    def submit(self, structure, output_dir, prep_step=False, post_step=False, wavefunc=None, return_wave=False):
         """
         Run a solver program and return results
 
@@ -735,17 +734,36 @@ class Runner:
         structure : pymatgen.Structure
             Structure of compounds after optimization
         """
+
         if self.perturb:
             perturb_structure(structure, self.perturb)
         solverinput = self.base_solver_input
-        solverinput.update_info_by_structure(structure)
-        if self.use_tmpdir:
+        if wavefunc is not None:
+            solverinput.update_info_by_structure(structure, wavefunc)
+        else:
+            solverinput.update_info_by_structure(structure)
+        if self.use_tmpdir and not prep_step and not post_step:
             if output_dir[0] == "/":
                 output_dir = output_dir[1:]
             output_dir = os.path.join(self.tmpdir.name, output_dir)
-        self.run.submit(self.solver_name, solverinput, output_dir)
-        results = self.output.get_results(output_dir)
-        return float(results.energy), results.structure
+        if prep_step: # only write input
+            if wavefunc is not None:
+                solverinput.write_input(output_dir, lwavefunc=True)
+            else:
+                solverinput.write_input(output_dir)
+            print('input written to {}'.format(output_dir))
+            sys.exit(0)
+        if not post_step: # actually run the solver
+            self.run.submit(self.solver_name, solverinput, output_dir)
+        # If post_step: the solver was run outside of abICS; just read results
+        if return_wave:
+            results = self.output.get_results(output_dir, return_wave)
+        else:
+            results = self.output.get_results(output_dir)
+        if return_wave:
+            return np.float64(results.energy), results.structure, results.wavefunc
+        else:
+            return np.float64(results.energy), results.structure
 
 
 class RunnerMultistep:

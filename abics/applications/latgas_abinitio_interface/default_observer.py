@@ -81,7 +81,7 @@ class DefaultObserver(ObserverBase):
     reference_species: list[str]
     calculators: list
 
-    def __init__(self, comm, Lreload=False, params={}, with_energy=True):
+    def __init__(self, comm, Lreload=False, params={}, with_energy=True, write_wave=False):
         """
 
         Parameters
@@ -99,6 +99,7 @@ class DefaultObserver(ObserverBase):
                 self.minE = float(f.readlines()[-1])
             with open(os.path.join(str(myrank), "obs.dat"), "r") as f:
                 self.lprintcount = int(f.readlines()[-1].split()[0]) + 1
+        self.write_wave = write_wave
 
         self.with_energy = with_energy
         if with_energy:
@@ -204,6 +205,10 @@ class DefaultObserver(ObserverBase):
         calc_state.config.structure_norel.to(
             fmt="POSCAR", filename="structure_norel." + str(self.lprintcount) + ".vasp"
         )
+        print("before wave")
+        if self.write_wave:
+            print("in wave")
+            calc_state.config.wavefunc.to_file("WAVECAR.{}".format(str(self.lprintcount)))
 
 
 class EnsembleErrorObserver(DefaultObserver):

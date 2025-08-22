@@ -33,6 +33,26 @@ from .params import ALParams, DFTParams
 from .base_solver import SolverBase
 
 
+class Wavefunc:
+    """
+    wavefunc object 
+    """
+    def __init__(self, wave_str):
+        self.wave_str = wave_str
+
+    @staticmethod
+    def from_file(fname: str):
+        with open(fname, "rb") as fi:
+            wave_str = fi.read()
+        return Wavefunc(wave_str)
+    
+    def __str__(self):
+        return self.wave_str
+
+    def to_file(self, fname: str):
+        with open(fname, "wb") as fi:
+            fi.write(self.wave_str)
+
 class VASPSolver(SolverBase):
     """
     VASP solver
@@ -80,6 +100,7 @@ class VASPSolver(SolverBase):
             self.base_info = None
             self.pos_info = None
             self.ignore_species = ignore_species
+            self.wavefunc = None
 
         def from_directory(self, base_input_dir):
             """
@@ -97,7 +118,7 @@ class VASPSolver(SolverBase):
             self.base_info = self.base_vasp_input.get("INCAR")
             return self.base_vasp_input
 
-        def update_info_by_structure(self, structure):
+        def update_info_by_structure(self, structure, wavefunc=None):
             """
             Update information by structure file
 
@@ -105,6 +126,7 @@ class VASPSolver(SolverBase):
             ----------
             structure : pymatgen.Structure
                 Atomic structure
+            wavefunc : Wavefunc
             """
             if self.ignore_species is not None:
                 structure = structure.copy()
@@ -118,6 +140,8 @@ class VASPSolver(SolverBase):
             else:
                 self.pos_info = Poscar(structure=structure)
             self.base_vasp_input.update({"POSCAR": self.pos_info})
+            if wavefunc is not None:
+                self.wavefunc = wavefunc
 
         def update_info_from_files(self, workdir, rerun):
             """
@@ -149,7 +173,7 @@ class VASPSolver(SolverBase):
                     self.pos_info = Poscar.from_file(os.path.join(workdir, "CONTCAR"))
                     self.base_vasp_input.update({"POSCAR": self.pos_info})
 
-        def write_input(self, output_dir):
+        def write_input(self, output_dir, lwavefunc=False):
             """
             Generate input files of the solver program.
 
@@ -161,6 +185,9 @@ class VASPSolver(SolverBase):
             if self.base_info is None:
                 raise AttributeError("Fail to set base_info.")
             self.base_vasp_input.write_input(output_dir=output_dir)
+            if lwavefunc:
+                with open(os.path.join(output_dir, "WAVECAR"), 'wb') as fi:
+                    fi.write(self.wavefunc.__str__())
 
         def cl_args(self, nprocs, nthreads, workdir):
             """
@@ -191,7 +218,7 @@ class VASPSolver(SolverBase):
         #    self.drone = SimpleVaspToComputedEntryDrone(inc_structure=True)
         #    self.queen = BorgQueen(self.drone)
 
-        def get_results(self, workdir):
+        def get_results(self, workdir, return_wave=False):
             """
             Get energy and structure obtained by the solver program.
 
@@ -208,8 +235,9 @@ class VASPSolver(SolverBase):
                 and coodinates is measured in the units of Angstrom.
             """
             # Read results from files in output_dir and calculate values
-            Phys = namedtuple("PhysVaules", ("energy", "structure"))
-
+            Phys = namedtuple("PhysValues", ("energy", "structure"))
+            if return_wave:
+                Phys = namedtuple("PhysValues", ("energy", "structure", "wavefunc"))
             # Make sure output is newer than input
 
             counter = 0
@@ -232,6 +260,10 @@ class VASPSolver(SolverBase):
 
             energy = Oszicar(os.path.join(workdir, "OSZICAR")).final_energy
             structure = Structure.from_file(os.path.join(workdir, "CONTCAR"))
+
+            if return_wave:
+                wavefunc = Wavefunc.from_file(os.path.join(workdir, "WAVECAR"))
+                return Phys(np.float64(energy), structure, wavefunc)            
 
             return Phys(np.float64(energy), structure)
 

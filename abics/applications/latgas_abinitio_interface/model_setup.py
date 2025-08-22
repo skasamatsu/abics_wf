@@ -190,7 +190,7 @@ class DFTLatticeGas(Model):
             config.internal_energy = self._calc_energy(config)
         return config.internal_energy
 
-    def _calc_energy(self, config):
+    def _calc_energy(self, config, prep_step=False, post_step=False):
         """
         Calculate total energy
 
@@ -217,8 +217,7 @@ class DFTLatticeGas(Model):
 
         structure0 = structure
         energy, structure = self.abinitio_run.submit(
-            structure, os.path.join(os.getcwd(), "output")
-        )
+            structure, os.path.join(os.getcwd(), "output"), prep_step, post_step)
         if self.check_ion_move:
             relax_analy = analy.RelaxationAnalyzer(structure0, structure)
             data = relax_analy.get_percentage_bond_dist_changes()
@@ -658,7 +657,7 @@ class DFTLatticeGas(Model):
         else:
             return True
 
-    def trialstep(self, config, energy_now):
+    def trialstep(self, config, energy_now, prep_step=False, post_step=False):
         """
 
         Parameters
@@ -802,7 +801,7 @@ class DFTLatticeGas(Model):
 
         if trial is True:
             # do vasp calculation on structure
-            new_internal_energy = self._calc_energy(config)
+            new_internal_energy = self._calc_energy(config, prep_step, post_step)
 
             if self.enable_grandcanonical:
                 new_energy = new_internal_energy - self._calc_muN_term(config)
