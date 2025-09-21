@@ -46,6 +46,7 @@ class DFTConfigParams:
         if "base_structure" not in dconfig:
             raise InputError('"base_structure" is not found in the "config" section.')
         self.base_structure = base_structure(self.lat, dconfig["base_structure"])
+        self.base_structure.make_supercell(self.supercell)
         
 
     @classmethod
