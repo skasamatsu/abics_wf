@@ -279,6 +279,8 @@ class TemperatureRX_MPI(ParallelMC):
         observer: ObserverBase = ObserverBase(),
         subdirs: bool = True,
         save_obs: bool = True,
+        prep_step: bool = False,
+        post_step: bool = False,
     ):
         """
 
@@ -306,7 +308,8 @@ class TemperatureRX_MPI(ParallelMC):
         obs_list: list
             Observation list
         """
-
+        print("in rxmc")
+        sys.stdout.flush()
         self.obsnames = observer.names
 
         if subdirs:
@@ -318,22 +321,50 @@ class TemperatureRX_MPI(ParallelMC):
         self.accept_count = 0
         if not self.Lreload:
             # self.mycalc.config.shuffle()
-            self.mycalc.energy = self.mycalc.model.energy(self.mycalc.config)
+            self.mycalc.energy = self.mycalc.model.energy(self.mycalc.config, prep_step, post_step)
+            if post_step:
+                prep_step = True
+                post_step = False
         with open(os.devnull, "w") as f:
             test_observe = observer.observe(self.mycalc, f, lprint=False)
             obs_len = len(test_observe)
             obs = np.zeros([len(self.kTs), obs_len])
+
+        # write obs for zeroth step
+        if not self.Lreload:
+            with open("obs.dat", "w") as output:
+                write_obs_header(output, self.mycalc, observer)
+                obs_step = observer.observe(self.mycalc, output, self.write_node)
+                obs[self.rank_to_T[self.rank]] += obs_step
+                obs[self.rank_to_T[self.rank]] += obs_step
+                if save_obs:
+                    self.obs_save.append(obs_step)
+                    self.Trank_hist.append(self.rank_to_T[self.rank])
+                    self.kT_hist.append(self.mycalc.kT)
+                if self.write_node:
+                    self.save(
+                        save_obs=save_obs,
+                        subdirs=subdirs,
+                    )
         # with open("obs.dat", "a") as output:
         #    obs_step = observer.observe(self.mycalc, output, True)
+
+        if prep_step or post_step:
+            if sample_frequency != 1:
+                print("ERROR! Sample frequency should be 1 for pre/post type run")
+                sys.exit(1)
 
         nsample = 0
         XCscheme = 0
         with open("obs.dat", "a") as output:
-            write_obs_header(output, self.mycalc, observer)
+            #write_obs_header(output, self.mycalc, observer)
             ntrials = self.mycalc.ntrials
             naccepted = self.mycalc.naccepted
             for i in range(1, nsteps + 1):
-                self.mycalc.MCstep(nsubsteps_in_step)
+                self.mycalc.MCstep(nsubsteps_in_step, prep_step, post_step)
+                if post_step:
+                    prep_step = True
+                    post_step = False
                 if i % RXtrial_frequency == 0:
                     iT = self.rank_to_T[self.rank]
                     self.ntrials[iT] += self.mycalc.ntrials - ntrials

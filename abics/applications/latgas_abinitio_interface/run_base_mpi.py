@@ -734,7 +734,7 @@ class Runner:
         structure : pymatgen.Structure
             Structure of compounds after optimization
         """
-
+        print(prep_step,post_step,"prep")
         if self.perturb:
             perturb_structure(structure, self.perturb)
         solverinput = self.base_solver_input
@@ -756,10 +756,12 @@ class Runner:
         if not post_step: # actually run the solver
             self.run.submit(self.solver_name, solverinput, output_dir)
         # If post_step: the solver was run outside of abICS; just read results
+        print("reading calc. results")
         if return_wave:
             results = self.output.get_results(output_dir, return_wave)
         else:
             results = self.output.get_results(output_dir)
+        print("finished reading")
         if return_wave:
             return np.float64(results.energy), results.structure, results.wavefunc
         else:

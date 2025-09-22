@@ -30,7 +30,7 @@ import pymatgen.analysis.structure_analyzer as analy
 from pymatgen.analysis.local_env import CutOffDictNN
 
 from abics.exception import InputError
-from abics.mc import model
+from abics.mc import Model
 from abics.util import read_vector, read_matrix, read_tensor
 
 
@@ -144,7 +144,7 @@ def perturb_structure(st: Structure, distance: float) -> None:
             st.sites[i].coords += seldyn[i, :] / norm * distance
 
 
-class dft_spinQA(model):
+class dft_spinQA(Model):
     """
     This class defines the DFT spin quasi-annealing  model
     """
@@ -176,7 +176,7 @@ class dft_spinQA(model):
         self.moveinout_distance = moveinout_distance
         self.NNanalyzer = CutOffDictNN.from_preset("vesta_2019")
 
-    def energy(self, config, prep_step=False, post_step=False):
+    def internal_energy(self, config, prep_step=False, post_step=False):
         """
         Calculate total energy
 
@@ -189,12 +189,20 @@ class dft_spinQA(model):
         -------
         energy: float
         """
+        if config.internal_energy is None:
+            config.internal_energy = self._calc_energy(config, prep_step, post_step)
 
+        return config.internal_energy
+    
+    def energy(self, config, prep_step=False, post_step=False):
+        if config.energy is None:
+            config.energy = self.internal_energy(config, prep_step, post_step)
+        return config.energy
+    
+    def _calc_energy(self, config, prep_step=False, post_step=False):
         config.structure.sort(key=lambda site: site.species_string)
         structure = config.structure
         wavefunc = config.wavefunc
-
-
         structure0 = structure
         wavefunc0 = wavefunc
         energy, structure, wavefunc = self.abinitio_run.submit(
@@ -206,6 +214,7 @@ class dft_spinQA(model):
         config.structure = structure
         config.wavefunc = wavefunc
         return np.float64(energy)
+            
 
     def trialstep(self, config, energy_now, prep_step=False, post_step=False):
         """
@@ -262,8 +271,10 @@ class dft_spinQA(model):
 
         #config.structure.perturb(0.2)#self.perturb_distance)
         # do vasp calculation on structure
-        e1 = self.energy(config, prep_step, post_step)
-
+        print("calc_energy from trialstep")
+        new_internal_energy = self._calc_energy(config, prep_step, post_step)
+        print("done calc in trialstep")
+        new_energy = new_internal_energy
         # return old structure
         structure = config.structure
         structure_norel = config.structure_norel
@@ -274,11 +285,11 @@ class dft_spinQA(model):
         
 
         # Simply pass new structure and latgas_rep  in dconfig to be used by newconfig():
-        dconfig = structure, structure_norel, wavefunc
+        dconfig = structure, structure_norel, wavefunc, new_energy, new_internal_energy
         if e0 == float("inf"):
-            dE = e1
+            dE = new_energy
         else:
-            dE = e1 - e0
+            dE = new_energy - e0
 
         return dconfig, dE
 
@@ -298,7 +309,7 @@ class dft_spinQA(model):
         config: config object
             New configuration
         """
-        config.structure, config.structure_norel, config.wavefunc = dconfig
+        config.structure, config.structure_norel, config.wavefunc, config.energy, config.internal_energy = dconfig
         return config
 
 
@@ -405,7 +416,8 @@ class config:
         self.base_structure = base_structure
         self.structure = base_structure
         self.wavefunc = wavefunc
-        
+        self.internal_energy = None
+        self.energy = None
 
 class ObserverParams:
     def __init__(self):

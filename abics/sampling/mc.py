@@ -85,7 +85,7 @@ class MCAlgorithm(metaclass=ABCMeta):
         self.nfail = 0
 
     @abstractmethod
-    def MCstep(self, nsubstep_in_step: int = 1) -> None:
+    def MCstep(self, nsubstep_in_step: int = 1, prep_step: bool = False, post_step: bool = False) -> None:
         """perform one MC step"""
         ...
 
@@ -107,6 +107,8 @@ class MCAlgorithm(metaclass=ABCMeta):
         nsubsteps_in_step: int = 1,
         observer: ObserverBase = ObserverBase(),
         save_obs: bool = False,
+        prep_step: bool = False,
+        post_step: bool = False,
     ):
         """
 
@@ -184,9 +186,9 @@ class CanonicalMonteCarlo(MCAlgorithm):
 
 
     # @profile
-    def MCstep(self, nsubsteps_in_step: int = 1):
+    def MCstep(self, nsubsteps_in_step: int = 1, prep_step: bool = False, post_step: bool = False):
         for istep in range(nsubsteps_in_step):
-            dconfig, dE = self.model.trialstep(self.config, self.energy)
+            dconfig, dE = self.model.trialstep(self.config, self.energy, prep_step, post_step)
             # if self.energy == float("inf"):
             #    self.config = self.model.newconfig(self.config, dconfig)
             #    self.energy = dE
