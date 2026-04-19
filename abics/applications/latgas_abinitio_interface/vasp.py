@@ -21,16 +21,18 @@ To deal with VASP
 from __future__ import annotations
 
 import os, os.path
+import re
 import time
 from collections import namedtuple
 
 import numpy as np
 from pymatgen.io.vasp.inputs import Poscar, VaspInput
-from pymatgen.io.vasp.outputs import Oszicar
+from pymatgen.io.vasp.outputs import Oszicar, Outcar
 from pymatgen.core import Structure
 
 from .params import ALParams, DFTParams
 from .base_solver import SolverBase
+import sys
 
 
 class Wavefunc:
@@ -52,6 +54,165 @@ class Wavefunc:
     def to_file(self, fname: str):
         with open(fname, "wb") as fi:
             fi.write(self.wave_str)
+
+class OnsiteMatrices:
+    """
+    Onsite density matrix object
+    """
+    def __init__(self, matrices):
+        self.matrices = matrices
+        self.num_atoms = len(matrices)
+
+    @staticmethod
+    def from_outcar(outcar_path):
+        """
+        Read onsite density matrices from OUTCAR file using pymatgen.
+        Only returns matrices from the last SCF iteration.
+        
+        Parameters
+        ----------
+        outcar_path : str
+            Path to OUTCAR file
+        
+        Returns
+        -------
+        tuple
+            (outcar_object, matrices_filtered, num_atoms)
+        """
+        try:
+            outcar = Outcar(outcar_path)
+            
+            if not outcar.has_onsite_density_matrices:
+                print("Error: OUTCAR does not contain onsite density matrices")
+                sys.exit(1)
+            
+            # Get matrices from outcar.data
+            matrices = outcar.data.get('onsite_density_matrices')
+            if matrices is None:
+                print("Error: Could not extract onsite density matrices from outcar.data")
+                sys.exit(1)
+            
+            # Find the number of atoms from the last "atom = XXX" line
+            num_atoms = OnsiteMatrices.find_last_atom_count(outcar_path)
+            
+            if num_atoms is None:
+                print("Error: Could not determine number of atoms from OUTCAR")
+                sys.exit(1)
+            
+            # Filter to only last num_atoms entries (last iteration)
+            if num_atoms <= len(matrices):
+                matrices_filtered = matrices[-num_atoms:]
+            else:
+                print(f"Error: num_atoms ({num_atoms}) exceeds total matrices ({len(matrices)})")
+                sys.exit(1)
+            return OnsiteMatrices(matrices_filtered)
+
+        except Exception as e:
+            print(f"Error reading OUTCAR: {e}")
+            sys.exit(1)
+        
+
+        
+    def to_occmatrix(self, atom_index=0, output_file=None, invert_spin=False):
+        """
+        Extract and print onsite matrix in OCCMATRIX format.
+        
+        Parameters
+        ----------
+        outcar : Outcar
+            Parsed OUTCAR object
+        matrices : list
+            List of onsite density matrices from outcar.data
+            matrices[atom_idx] contains matrices for that atom's spin up and spin down
+        atom_index : int
+            Atom index (0-based)
+        output_file : str, optional
+            Output file path (default: stdout)
+        invert_spin : bool
+            If True, invert spin component order in output
+        """
+        
+        if self.matrices is None:
+            print("No matrices data available")
+            return
+        
+        # Use atom_index directly (0-based)
+        if atom_index >= len(self.matrices):
+            print(f"Atom index {atom_index} not found in matrices")
+            print(f"Available indices (0-based): 0 to {len(self.matrices) - 1}")
+            return
+        
+        atom_matrices = self.matrices[atom_index]
+
+        # Normalize to a simple list of spin matrices in the original order.
+        if isinstance(atom_matrices, dict):
+            spin_matrices = [matrix for _, matrix in atom_matrices.items()]
+        elif isinstance(atom_matrices, (list, tuple)):
+            spin_matrices = list(atom_matrices)
+        else:
+            spin_matrices = [atom_matrices]
+
+        if len(spin_matrices) == 0:
+            print(f"No onsite matrices found for atom {atom_index}")
+            return
+
+        if invert_spin:
+            spin_matrices = list(reversed(spin_matrices))
+
+        first_matrix = spin_matrices[0]
+        nrows = len(first_matrix)
+        l_quantum = (nrows - 1) // 2
+        nspin = len(spin_matrices)
+
+        # OCCMATRIX header format requested by user:
+        # line 1: number of atoms specified in this file (single atom output -> 1)
+        # line 2: atom id, L quantum number, and nspin (2 for spin-polarized, 1 otherwise)
+        output_lines = []
+        output_lines.append("1")
+        output_lines.append(f"{atom_index + 1} {l_quantum} {nspin}")
+
+        for i, matrix in enumerate(spin_matrices):
+            output_lines.append(f"spin component  {i + 1}")
+            for row in matrix:
+                output_lines.append("  " + "  ".join(f"{val:8.4f}" for val in row))
+        
+        output_text = "\n".join(output_lines) + "\n\n"
+        
+        if output_file:
+            with open(output_file, 'w') as f:
+                f.write(output_text)
+            print(f"Output written to {output_file}")
+        else:
+            print(output_text)
+        
+    @staticmethod    
+    def find_last_atom_count(outcar_path):
+        """
+        Find the number of atoms with onsite density matrix data by searching
+        for the last "atom = XXX" line in the OUTCAR file.
+        
+        Parameters
+        ----------
+        outcar_path : str
+            Path to OUTCAR file
+        
+        Returns
+        -------
+        int
+            The atom number from the last "atom = XXX" line (1-based)
+        """
+        last_atom = None
+        try:
+            with open(outcar_path, 'r') as f:
+                for line in f:
+                    match = re.match(r'\s*atom\s*=\s*(\d+)', line)
+                    if match:
+                        last_atom = int(match.group(1))
+        except Exception as e:
+            print(f"Warning: Could not determine last atom count: {e}")
+        
+        return last_atom        
+
 
 class VASPSolver(SolverBase):
     """
@@ -101,6 +262,7 @@ class VASPSolver(SolverBase):
             self.pos_info = None
             self.ignore_species = ignore_species
             self.wavefunc = None
+            self.occ_matrix = None
 
         def from_directory(self, base_input_dir):
             """
@@ -118,7 +280,7 @@ class VASPSolver(SolverBase):
             self.base_info = self.base_vasp_input.get("INCAR")
             return self.base_vasp_input
 
-        def update_info_by_structure(self, structure, wavefunc=None):
+        def update_info_by_structure(self, structure, wavefunc=None, occ_matrices=None, matrix_atom_index=0, invert_spin=False):
             """
             Update information by structure file
 
@@ -126,7 +288,14 @@ class VASPSolver(SolverBase):
             ----------
             structure : pymatgen.Structure
                 Atomic structure
-            wavefunc : Wavefunc
+            wavefunc : Wavefunc, optional
+                Wave function object
+            occ_matrices : OnsiteMatrices, optional
+                Onsite density matrices
+            matrix_atom_index : int, optional
+                Atom index for onsite matrix (default: 0)
+            invert_spin : bool, optional
+                Whether to invert spin component order (default: False)
             """
             if self.ignore_species is not None:
                 structure = structure.copy()
@@ -140,8 +309,11 @@ class VASPSolver(SolverBase):
             else:
                 self.pos_info = Poscar(structure=structure)
             self.base_vasp_input.update({"POSCAR": self.pos_info})
-            if wavefunc is not None:
-                self.wavefunc = wavefunc
+            self.wavefunc = wavefunc
+            self.occ_matrices = occ_matrices
+            self.matrix_atom_index = matrix_atom_index
+            self.invert_spin = invert_spin
+            print("self.occ_matrices:", self.occ_matrices)
 
         def update_info_from_files(self, workdir, rerun):
             """
@@ -173,21 +345,34 @@ class VASPSolver(SolverBase):
                     self.pos_info = Poscar.from_file(os.path.join(workdir, "CONTCAR"))
                     self.base_vasp_input.update({"POSCAR": self.pos_info})
 
-        def write_input(self, output_dir, lwavefunc=False):
+        def write_input(self, output_dir):
             """
             Generate input files of the solver program.
 
             Parameters
             ----------
-            workdir : str
-                Path to working directory.
+            output_dir : str
+                Path to output directory.
             """
             if self.base_info is None:
                 raise AttributeError("Fail to set base_info.")
-            self.base_vasp_input.write_input(output_dir=output_dir)
-            if lwavefunc:
+            if self.occ_matrices is not None:
+                # Write onsite matrix to OCCMATRIX
+                OCCMATRIX_path = os.path.join(output_dir, "OCCMATRIX")
+                print(self.occ_matrices)
+                self.occ_matrices.to_occmatrix(atom_index=self.matrix_atom_index, output_file=OCCMATRIX_path, invert_spin=self.invert_spin)
+                # Update INCAR to include OCCMATRIX flag if needed
+                self.base_info.update({"OCCEXT": 1})
+                print("OCCEXT1")
+            else:
+                self.base_info.update({"OCCEXT": 0})
+                print("OCCEXT0")
+
+            if self.wavefunc is not None:
                 with open(os.path.join(output_dir, "WAVECAR"), 'wb') as fi:
                     fi.write(self.wavefunc.__str__())
+            
+            self.base_vasp_input.write_input(output_dir=output_dir)
 
         def cl_args(self, nprocs, nthreads, workdir):
             """
@@ -218,7 +403,7 @@ class VASPSolver(SolverBase):
         #    self.drone = SimpleVaspToComputedEntryDrone(inc_structure=True)
         #    self.queen = BorgQueen(self.drone)
 
-        def get_results(self, workdir, return_wave=False):
+        def get_results(self, workdir, return_wave=False, return_onsite_matrices=False):
             """
             Get energy and structure obtained by the solver program.
 
@@ -235,11 +420,15 @@ class VASPSolver(SolverBase):
                 and coodinates is measured in the units of Angstrom.
             """
             # Read results from files in output_dir and calculate values
-            Phys = namedtuple("PhysValues", ("energy", "structure"))
-            if return_wave:
-                Phys = namedtuple("PhysValues", ("energy", "structure", "wavefunc"))
-            # Make sure output is newer than input
 
+            fields = ["energy", "structure"]
+            if return_wave:
+                fields.append("wavefunc")
+            if return_onsite_matrices:
+                fields.append("onsite_matrices")
+            Phys = namedtuple("PhysValues", fields)
+
+            # Make sure output is newer than input
             counter = 0
             while True:
                 st_in = os.stat(os.path.join(workdir, "INCAR"))
@@ -261,11 +450,12 @@ class VASPSolver(SolverBase):
             energy = Oszicar(os.path.join(workdir, "OSZICAR")).final_energy
             structure = Structure.from_file(os.path.join(workdir, "CONTCAR"))
 
+            results = [np.float64(energy), structure]
             if return_wave:
-                wavefunc = Wavefunc.from_file(os.path.join(workdir, "WAVECAR"))
-                return Phys(np.float64(energy), structure, wavefunc)            
-
-            return Phys(np.float64(energy), structure)
+                results.append(Wavefunc.from_file(os.path.join(workdir, "WAVECAR")))
+            if return_onsite_matrices:
+                results.append(OnsiteMatrices.from_outcar(os.path.join(workdir, "OUTCAR")))
+            return Phys(*results)
 
     def solver_run_schemes(self):
         return ("mpi_spawn_ready",)

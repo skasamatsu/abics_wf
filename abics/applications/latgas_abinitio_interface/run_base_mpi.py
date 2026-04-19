@@ -162,6 +162,7 @@ class RunMpispawn(Run):
         self.comm.Barrier()
         return 0
 
+
 class RunMpispawnReady(Run):
     """
     Invoker via mpi_comm_spawn for solvers which is MPI_Comm_spawn-ready
@@ -716,7 +717,19 @@ class Runner:
             raise ValueError(msg)
         self.perturb = perturb
 
-    def submit(self, structure, output_dir, prep_step=False, post_step=False, wavefunc=None, return_wave=False):
+    def submit(
+        self,
+        structure,
+        output_dir,
+        prep_step=False,
+        post_step=False,
+        wavefunc=None,
+        return_wave=False,
+        occ_matrices=None,
+        return_onsite_matrices=False,
+        invert_spin=False,
+        matrix_atom_index=None,
+    ):
         """
         Run a solver program and return results
 
@@ -734,36 +747,53 @@ class Runner:
         structure : pymatgen.Structure
             Structure of compounds after optimization
         """
-        print(prep_step,post_step,"prep")
+        print(prep_step, post_step, "prep")
+        print("occ_matrices in submit", occ_matrices)
         if self.perturb:
             perturb_structure(structure, self.perturb)
         solverinput = self.base_solver_input
-        if wavefunc is not None:
-            solverinput.update_info_by_structure(structure, wavefunc)
+        if wavefunc is not None or occ_matrices is not None:
+            solverinput.update_info_by_structure(
+                structure,
+                wavefunc,
+                occ_matrices,
+                matrix_atom_index,
+                invert_spin,
+            )
         else:
             solverinput.update_info_by_structure(structure)
         if self.use_tmpdir and not prep_step and not post_step:
             if output_dir[0] == "/":
                 output_dir = output_dir[1:]
             output_dir = os.path.join(self.tmpdir.name, output_dir)
-        if prep_step: # only write input
-            if wavefunc is not None:
-                solverinput.write_input(output_dir, lwavefunc=True)
-            else:
-                solverinput.write_input(output_dir)
-            print('input written to {}'.format(output_dir))
+        if prep_step:  # only write input
+            solverinput.write_input(output_dir)
+            print("input written to {}".format(output_dir))
             sys.exit(0)
-        if not post_step: # actually run the solver
+        if not post_step:  # actually run the solver
             self.run.submit(self.solver_name, solverinput, output_dir)
         # If post_step: the solver was run outside of abICS; just read results
         print("reading calc. results")
-        if return_wave:
-            results = self.output.get_results(output_dir, return_wave)
+        if return_wave is not None or return_onsite_matrices is not None:
+            results = self.output.get_results(output_dir, return_wave=return_wave, return_onsite_matrices=return_onsite_matrices)
         else:
             results = self.output.get_results(output_dir)
         print("finished reading")
-        if return_wave:
+        if return_wave and not return_onsite_matrices:
             return np.float64(results.energy), results.structure, results.wavefunc
+        elif return_onsite_matrices and not return_wave:
+            return (
+                np.float64(results.energy),
+                results.structure,
+                results.onsite_matrices,
+            )
+        elif return_wave and return_onsite_matrices:
+            return (
+                np.float64(results.energy),
+                results.structure,
+                results.wavefunc,
+                results.onsite_matrices,
+            )
         else:
             return np.float64(results.energy), results.structure
 
