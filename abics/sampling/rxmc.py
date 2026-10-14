@@ -308,7 +308,7 @@ class TemperatureRX_MPI(ParallelMC):
         obs_list: list
             Observation list
         """
-        print("in rxmc")
+        
         sys.stdout.flush()
         self.obsnames = observer.names
 

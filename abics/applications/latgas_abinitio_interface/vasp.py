@@ -34,6 +34,8 @@ from .params import ALParams, DFTParams
 from .base_solver import SolverBase
 import sys
 
+import logging
+logger = logging.getLogger("main")
 
 class Wavefunc:
     """
@@ -59,9 +61,10 @@ class OnsiteMatrices:
     """
     Onsite density matrix object
     """
-    def __init__(self, matrices):
+    def __init__(self, matrices, atom_start=1):
         self.matrices = matrices
         self.num_atoms = len(matrices)
+        self.atom_start = atom_start
 
     @staticmethod
     def from_outcar(outcar_path):
@@ -92,11 +95,20 @@ class OnsiteMatrices:
                 print("Error: Could not extract onsite density matrices from outcar.data")
                 sys.exit(1)
             
-            # Find the number of atoms from the last "atom = XXX" line
-            num_atoms = OnsiteMatrices.find_last_atom_count(outcar_path)
-            
-            if num_atoms is None:
+            # Find first/last atom numbers from "atom = XXX" lines.
+            first_atom, last_atom = OnsiteMatrices.find_first_and_last_atom_count(
+                outcar_path
+            )
+
+            if first_atom is None or last_atom is None:
                 print("Error: Could not determine number of atoms from OUTCAR")
+                sys.exit(1)
+
+            num_atoms = last_atom - first_atom + 1
+            if num_atoms <= 0:
+                print(
+                    f"Error: Invalid atom range from OUTCAR (first={first_atom}, last={last_atom})"
+                )
                 sys.exit(1)
             
             # Filter to only last num_atoms entries (last iteration)
@@ -105,7 +117,7 @@ class OnsiteMatrices:
             else:
                 print(f"Error: num_atoms ({num_atoms}) exceeds total matrices ({len(matrices)})")
                 sys.exit(1)
-            return OnsiteMatrices(matrices_filtered)
+            return OnsiteMatrices(matrices_filtered, atom_start=first_atom)
 
         except Exception as e:
             print(f"Error reading OUTCAR: {e}")
@@ -164,12 +176,12 @@ class OnsiteMatrices:
         l_quantum = (nrows - 1) // 2
         nspin = len(spin_matrices)
 
-        # OCCMATRIX header format requested by user:
+        # OCCMATRIX header format:
         # line 1: number of atoms specified in this file (single atom output -> 1)
         # line 2: atom id, L quantum number, and nspin (2 for spin-polarized, 1 otherwise)
         output_lines = []
         output_lines.append("1")
-        output_lines.append(f"{atom_index + 1} {l_quantum} {nspin}")
+        output_lines.append(f"{self.atom_start + atom_index} {l_quantum} {nspin}")
 
         for i, matrix in enumerate(spin_matrices):
             output_lines.append(f"spin component  {i + 1}")
@@ -181,15 +193,15 @@ class OnsiteMatrices:
         if output_file:
             with open(output_file, 'w') as f:
                 f.write(output_text)
-            print(f"Output written to {output_file}")
+            logger.info(f"OCCMATRIX written to {output_file}")
         else:
             print(output_text)
         
     @staticmethod    
-    def find_last_atom_count(outcar_path):
+    def find_first_and_last_atom_count(outcar_path):
         """
-        Find the number of atoms with onsite density matrix data by searching
-        for the last "atom = XXX" line in the OUTCAR file.
+        Find atom numbers with onsite density matrix data by searching
+        for "atom = XXX" lines in the OUTCAR file.
         
         Parameters
         ----------
@@ -198,19 +210,31 @@ class OnsiteMatrices:
         
         Returns
         -------
-        int
-            The atom number from the last "atom = XXX" line (1-based)
+        tuple[int | None, int | None]
+            (first_atom, last_atom) from "atom = XXX" lines (1-based).
         """
+        first_atom = None
         last_atom = None
         try:
             with open(outcar_path, 'r') as f:
                 for line in f:
                     match = re.match(r'\s*atom\s*=\s*(\d+)', line)
                     if match:
-                        last_atom = int(match.group(1))
+                        atom_idx = int(match.group(1))
+                        if first_atom is None:
+                            first_atom = atom_idx
+                        last_atom = atom_idx
         except Exception as e:
             print(f"Warning: Could not determine last atom count: {e}")
-        
+
+        return first_atom, last_atom
+
+    @staticmethod
+    def find_last_atom_count(outcar_path):
+        """
+        Backward-compatible helper returning only the last atom number.
+        """
+        _, last_atom = OnsiteMatrices.find_first_and_last_atom_count(outcar_path)
         return last_atom        
 
 
@@ -313,7 +337,7 @@ class VASPSolver(SolverBase):
             self.occ_matrices = occ_matrices
             self.matrix_atom_index = matrix_atom_index
             self.invert_spin = invert_spin
-            print("self.occ_matrices:", self.occ_matrices)
+            #print("self.occ_matrices:", self.occ_matrices)
 
         def update_info_from_files(self, workdir, rerun):
             """
@@ -338,6 +362,8 @@ class VASPSolver(SolverBase):
                 if info == "BASE":
                     # Modify parameters
                     self.base_info = self.base_vasp_input.get("INCAR")
+                    if self.base_info is None:
+                        raise AttributeError("Fail to set base_info.")
                     self.base_info.update({"IBRION": 3, "POTIM": 0.2})
                     self.base_vasp_input.update({"INCAR": self.base_info})
                 elif info == "POS":
@@ -359,14 +385,16 @@ class VASPSolver(SolverBase):
             if self.occ_matrices is not None:
                 # Write onsite matrix to OCCMATRIX
                 OCCMATRIX_path = os.path.join(output_dir, "OCCMATRIX")
-                print(self.occ_matrices)
+                #print(self.occ_matrices)
                 self.occ_matrices.to_occmatrix(atom_index=self.matrix_atom_index, output_file=OCCMATRIX_path, invert_spin=self.invert_spin)
                 # Update INCAR to include OCCMATRIX flag if needed
                 self.base_info.update({"OCCEXT": 1})
-                print("OCCEXT1")
+                #print("OCCEXT1")
+                # We've found that ALGO=Damped works best for occupation matrix control
+                self.base_info.update({"ALGO": "Damp"})
             else:
                 self.base_info.update({"OCCEXT": 0})
-                print("OCCEXT0")
+                #print("OCCEXT0")
 
             if self.wavefunc is not None:
                 with open(os.path.join(output_dir, "WAVECAR"), 'wb') as fi:

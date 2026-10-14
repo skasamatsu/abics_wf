@@ -205,9 +205,8 @@ class DefaultObserver(ObserverBase):
         calc_state.config.structure_norel.to(
             fmt="POSCAR", filename="structure_norel." + str(self.lprintcount) + ".vasp"
         )
-        print("before wave")
+        
         if self.write_wave:
-            print("in wave")
             calc_state.config.wavefunc.to_file("WAVECAR.{}".format(str(self.lprintcount)))
 
 

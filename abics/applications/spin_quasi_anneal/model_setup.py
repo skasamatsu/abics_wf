@@ -33,6 +33,9 @@ from abics.exception import InputError
 from abics.mc import Model
 from abics.util import read_vector, read_matrix, read_tensor
 
+import logging
+logger = logging.getLogger("main")
+
 
 def gauss(x, x0, sigma):
     """
@@ -134,7 +137,7 @@ def perturb_structure(st: Structure, distance: float) -> None:
         strength of perturb
     """
     N = st.num_sites
-    seldyn = np.array(st.site_properties.get("seldyn", np.ones((N, 3))), dtype=np.float)
+    seldyn = np.array(st.site_properties.get("seldyn", np.ones((N, 3))), dtype=np.float64)
     assert seldyn.shape == (N, 3)
     seldyn *= rand.randn(N, 3)
     for i in range(N):
@@ -155,8 +158,8 @@ class dft_spinQA(Model):
         self,
         abinitio_run,
         perturb_distance=0.5,
-        moveinout_distance=0.3,
-        perturb_species=["Ni", "Mn", "Co", "Fe", "Ti"]
+        moveinout_distance=0.5,
+        perturb_species=["Ni", "Mn", "Co", "Fe", "Ti", "Nb"],
     ):
         """
 
@@ -193,28 +196,68 @@ class dft_spinQA(Model):
             config.internal_energy = self._calc_energy(config, prep_step, post_step)
 
         return config.internal_energy
-    
+
     def energy(self, config, prep_step=False, post_step=False):
         if config.energy is None:
             config.energy = self.internal_energy(config, prep_step, post_step)
         return config.energy
-    
+
     def _calc_energy(self, config, prep_step=False, post_step=False):
         config.structure.sort(key=lambda site: site.species_string)
         structure = config.structure
         wavefunc = config.wavefunc
+        occ_matrices = None #config.occ_matrices
         structure0 = structure
         wavefunc0 = wavefunc
-        energy, structure, wavefunc = self.abinitio_run.submit(
-            structure, os.path.join(os.getcwd(), "output"), prep_step, post_step, wavefunc, 
-            return_wave=True)
+        occ_matrices0 = occ_matrices
+        energy, structure, wavefunc, occ_matrices = self.abinitio_run.submit(
+            structure,
+            os.path.join(os.getcwd(), "output"),
+            prep_step,
+            post_step,
+            wavefunc,
+            return_wave=True,
+            return_onsite_matrices=True,
+        )
 
         config.structure_norel = structure0
         config.wavefunc0 = wavefunc0
+        config.occ_matrices0 = occ_matrices0
         config.structure = structure
         config.wavefunc = wavefunc
+        config.occ_matrices = occ_matrices
         return np.float64(energy)
-            
+
+    def _calc_energy_occmatctrl(
+        self, config, matrix_atom_index, prep_step=False, post_step=False
+    ):
+        config.structure.sort(key=lambda site: site.species_string)
+        structure = config.structure
+        wavefunc = config.wavefunc
+        occ_matrices = config.occ_matrices
+        structure0 = structure
+        wavefunc0 = wavefunc
+        occ_matrices0 = occ_matrices
+        energy, structure, wavefunc, occ_matrices = self.abinitio_run.submit(
+            structure,
+            os.path.join(os.getcwd(), "output"),
+            prep_step,
+            post_step,
+            wavefunc,
+            return_wave=True,
+            occ_matrices=occ_matrices,
+            return_onsite_matrices=True,
+            invert_spin=True,
+            matrix_atom_index=matrix_atom_index,
+        )
+
+        config.structure_norel = structure0
+        config.wavefunc0 = wavefunc0
+        config.occ_matrices0 = occ_matrices0
+        config.structure = structure
+        config.wavefunc = wavefunc
+        config.occ_matrices = occ_matrices
+        return np.float64(energy)
 
     def trialstep(self, config, energy_now, prep_step=False, post_step=False):
         """
@@ -240,40 +283,79 @@ class dft_spinQA(Model):
         structure0 = copy.deepcopy(config.structure)
         structure_norel0 = copy.deepcopy(config.structure_norel)
         wavefunc0 = copy.deepcopy(config.wavefunc)
+        occ_matrices0 = copy.deepcopy(config.occ_matrices)
 
-        
         numAtoms = len(config.structure)
-        
 
+        
         # Randomly pick one atom
         while True:
             perturb_site = rand.choice(range(numAtoms))
-            if config.structure.sites[perturb_site].species_string in self.perturb_species:
+            if (
+                config.structure.sites[perturb_site].species_string
+                in self.perturb_species
+            ):
                 break
 
-        if rand.choice([True,False]):
+        trial_type = rand.choice(["perturb", "moveinout", "spinflip"])
+        #trial_type = rand.choice(["perturb", "moveinout"])
+        #trial_type = "spinflip"
+        #if rand.choice([True, False]):
+        if trial_type == "perturb":
             # Move it in a random direction
+            logger.info("LPR: trial type is perturb")
             r = rand.randn(3)
             norm = np.linalg.norm(r)
             if norm != 0.0:
-                config.structure.sites[perturb_site].coords += r / norm * self.perturb_distance
-        else:
+                config.structure.sites[perturb_site].coords += (
+                    r / norm * self.perturb_distance
+                )
+            #if prep_step:
+            #    logger.info("LPR: Preparing input file for perturb trialstep in repl_dir/output; the user is responsible for running the calculation")
+            new_internal_energy = self._calc_energy(config, prep_step=prep_step, post_step=post_step)
+        elif trial_type == "moveinout":
             # Move neighboring atoms away or closer
+            logger.info("LPR: trial type is moveinout")
             NNinfo = self.NNanalyzer.get_nn_info(config.structure, perturb_site)
             num_neighbors = len(NNinfo)
-            move = rand.choice([-1,1]) * self.moveinout_distance
+            move = rand.choice([-1, 1]) * self.moveinout_distance
             for NNdata in NNinfo:
-                dcoord = NNdata['site'].frac_coords + NNdata['image'] - \
-                    config.structure[perturb_site].frac_coords
+                dcoord = (
+                    NNdata["site"].frac_coords
+                    + NNdata["image"]
+                    - config.structure[perturb_site].frac_coords
+                )
                 dcoord = np.dot(dcoord, config.structure.lattice.matrix)
                 dcoord = dcoord / np.linalg.norm(dcoord) * move
-                config.structure[NNdata['site_index']].coords += dcoord
+                config.structure[NNdata["site_index"]].coords += dcoord
+            #if prep_step:
+            #    logger.info("LPR: Preparing input file for moveinout trialstep in repl_dir/output; the user is responsible for running the calculation")
+            new_internal_energy = self._calc_energy(config, prep_step=prep_step, post_step=post_step)
+        
+        else:
+            # Pick a site from occ_matrices and flip its spin
+            if config.occ_matrices is None:
+                raise InputError("occ_matrices is not set in config")
+            matrix_atom_index = rand.choice(range(config.occ_matrices.num_atoms))
+            logger.info("LPR: OCCMATRIX control run with atom id: %s", matrix_atom_index)
+            # Initial run with OCCMATRIX control
+            occ_mat_ctrl_run = self._calc_energy_occmatctrl(config, matrix_atom_index, prep_step, post_step)
 
-        #config.structure.perturb(0.2)#self.perturb_distance)
-        # do vasp calculation on structure
-        print("calc_energy from trialstep")
-        new_internal_energy = self._calc_energy(config, prep_step, post_step)
-        print("done calc in trialstep")
+            if prep_step == False and post_step == True:
+                # prep/post mode; use OCCMATRIX existence to check progress
+                if os.path.exists(os.path.join(os.getcwd(), "output", "OCCMATRIX")):
+                    # Initial run has been completed; it's time to prep the calc. with OCCMATRIX control turned off
+                    os.remove(os.path.join(os.getcwd(), "output", "OCCMATRIX"))
+                    logger.info("LPR: turn off OCCMATRIX control")
+                    new_internal_energy = self._calc_energy(config, prep_step=True, post_step=False)
+                    #logger.info("done prep in trialstep")
+                else:
+                    # The run without OCCMATRIX control has completed; postprocess it
+                    new_internal_energy = self._calc_energy(config, prep_step=False, post_step=True)
+                    logger.info("LPR: done postprocess for OCCMATRIX control run")
+            else:
+                # don't worry about prep/post mode
+                new_internal_energy = self._calc_energy(config, prep_step=False, post_step=False)
         new_energy = new_internal_energy
         # return old structure
         structure = config.structure
@@ -282,7 +364,6 @@ class dft_spinQA(Model):
         config.structure = structure0
         config.structure_norel = structure_norel0
         config.wavefunc = wavefunc0
-        
 
         # Simply pass new structure and latgas_rep  in dconfig to be used by newconfig():
         dconfig = structure, structure_norel, wavefunc, new_energy, new_internal_energy
@@ -309,10 +390,14 @@ class dft_spinQA(Model):
         config: config object
             New configuration
         """
-        config.structure, config.structure_norel, config.wavefunc, config.energy, config.internal_energy = dconfig
+        (
+            config.structure,
+            config.structure_norel,
+            config.wavefunc,
+            config.energy,
+            config.internal_energy,
+        ) = dconfig
         return config
-
-
 
 
 def base_structure(lat, dict_str):
@@ -399,11 +484,7 @@ def base_structure(lat, dict_str):
 class config:
     """This class defines the config with spin wave"""
 
-    def __init__(
-        self,
-        base_structure,
-        wavefunc=None,
-    ):
+    def __init__(self, base_structure, wavefunc=None, occ_matrices=None):
         """
 
         Parameters
@@ -416,8 +497,10 @@ class config:
         self.base_structure = base_structure
         self.structure = base_structure
         self.wavefunc = wavefunc
+        self.occ_matrices = occ_matrices
         self.internal_energy = None
         self.energy = None
+
 
 class ObserverParams:
     def __init__(self):

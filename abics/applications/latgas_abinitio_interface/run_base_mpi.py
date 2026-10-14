@@ -16,6 +16,9 @@
 
 from __future__ import annotations
 
+from ast import If
+import logging
+logger = logging.getLogger("main")
 from typing import Type
 from abc import ABCMeta, abstractmethod
 
@@ -747,8 +750,9 @@ class Runner:
         structure : pymatgen.Structure
             Structure of compounds after optimization
         """
-        print(prep_step, post_step, "prep")
-        print("occ_matrices in submit", occ_matrices)
+
+        #print(prep_step, post_step, "prep")
+        #print("occ_matrices in submit", occ_matrices)   
         if self.perturb:
             perturb_structure(structure, self.perturb)
         solverinput = self.base_solver_input
@@ -768,17 +772,19 @@ class Runner:
             output_dir = os.path.join(self.tmpdir.name, output_dir)
         if prep_step:  # only write input
             solverinput.write_input(output_dir)
-            print("input written to {}".format(output_dir))
+            logger.info(f"Input file for {self.solver_name} written to {output_dir}; the user should run the solver outside of abICS.")
+            logger.info("Exiting abICS after input preparation step.")
             sys.exit(0)
-        if not post_step:  # actually run the solver
+        if not post_step:  # write input and run the solver (self.run.submit also writes input)
             self.run.submit(self.solver_name, solverinput, output_dir)
-        # If post_step: the solver was run outside of abICS; just read results
-        print("reading calc. results")
+        if post_step: # the solver was run outside of abICS; just read results
+            logger.info(f"Reading calculation results from {output_dir}")
         if return_wave is not None or return_onsite_matrices is not None:
             results = self.output.get_results(output_dir, return_wave=return_wave, return_onsite_matrices=return_onsite_matrices)
         else:
             results = self.output.get_results(output_dir)
-        print("finished reading")
+        if post_step:
+            logger.info(f"Finished reading calculation results from {output_dir}")
         if return_wave and not return_onsite_matrices:
             return np.float64(results.energy), results.structure, results.wavefunc
         elif return_onsite_matrices and not return_wave:
