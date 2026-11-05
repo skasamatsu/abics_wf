@@ -1,0 +1,100 @@
+# ab-Initio Configuration Sampling tool kit (abICS)
+# Copyright (C) 2019- The University of Tokyo
+#
+# This program is free software: you can redistribute it and/or modify
+# it under the terms of the GNU General Public License as published by
+# the Free Software Foundation, either version 3 of the License, or
+# (at your option) any later version.
+#
+# This program is distributed in the hope that it will be useful,
+# but WITHOUT ANY WARRANTY; without even the implied warranty of
+# MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
+# GNU General Public License for more details.
+#
+# You should have received a copy of the GNU General Public License
+# along with this program. If not, see http://www.gnu.org/licenses/.
+
+from abics.exception import InputError
+
+from .model_setup import DEFAULT_PERTURB_SPECIES, DEFAULT_TRIAL_WEIGHTS
+
+
+class SpinQAParams:
+    """
+    Parameters of the spin quasi-annealing trial steps,
+    read from the [sampling.spinQA] table of the input file.
+    """
+
+    def __init__(self):
+        self.perturb_distance = 0.5
+        self.moveinout_distance = 0.5
+        self.perturb_species = list(DEFAULT_PERTURB_SPECIES)
+        self.trial_weights = dict(DEFAULT_TRIAL_WEIGHTS)
+
+    @classmethod
+    def from_dict(cls, d):
+        """
+        Parameters
+        ----------
+        d: dict
+            Contents of [sampling.spinQA]; may be empty or None.
+        """
+        params = cls()
+        d = d or {}
+        known = {
+            "perturb_distance",
+            "moveinout_distance",
+            "perturb_species",
+            "trial_weights",
+        }
+        unknown = set(d) - known
+        if unknown:
+            raise InputError(
+                f"Unknown key(s) in [sampling.spinQA]: {sorted(unknown)}"
+            )
+
+        for key in ("perturb_distance", "moveinout_distance"):
+            if key in d:
+                val = d[key]
+                if isinstance(val, bool) or not isinstance(val, (int, float)) or val < 0:
+                    raise InputError(f'"{key}" must be a non-negative number')
+                setattr(params, key, float(val))
+
+        if "perturb_species" in d:
+            sp = d["perturb_species"]
+            if (
+                not isinstance(sp, list)
+                or len(sp) == 0
+                or not all(isinstance(s, str) for s in sp)
+            ):
+                raise InputError('"perturb_species" must be a non-empty list of str')
+            params.perturb_species = list(sp)
+
+        if "trial_weights" in d:
+            tw = d["trial_weights"]
+            if not isinstance(tw, dict):
+                raise InputError('"trial_weights" must be a table')
+            bad = set(tw) - set(DEFAULT_TRIAL_WEIGHTS)
+            if bad:
+                raise InputError(
+                    f'Unknown trial type(s) in "trial_weights": {sorted(bad)}; '
+                    f"allowed: {list(DEFAULT_TRIAL_WEIGHTS)}"
+                )
+            weights = {k: 0.0 for k in DEFAULT_TRIAL_WEIGHTS}
+            for k, v in tw.items():
+                if isinstance(v, bool) or not isinstance(v, (int, float)) or v < 0:
+                    raise InputError(f'weight of "{k}" must be a non-negative number')
+                weights[k] = float(v)
+            if sum(weights.values()) <= 0.0:
+                raise InputError('"trial_weights" must have a positive total')
+            params.trial_weights = weights
+
+        return params
+
+    def __repr__(self):
+        return (
+            f"SpinQAParams(perturb_distance={self.perturb_distance}, "
+            f"moveinout_distance={self.moveinout_distance}, "
+            f"perturb_species={self.perturb_species}, "
+            f"trial_weights={self.trial_weights})"
+        )

@@ -147,6 +147,10 @@ def perturb_structure(st: Structure, distance: float) -> None:
             st.sites[i].coords += seldyn[i, :] / norm * distance
 
 
+DEFAULT_PERTURB_SPECIES = ("Ni", "Mn", "Co", "Fe", "Ti", "Nb")
+DEFAULT_TRIAL_WEIGHTS = {"perturb": 1.0, "moveinout": 1.0, "spinflip": 1.0}
+
+
 class dft_spinQA(Model):
     """
     This class defines the DFT spin quasi-annealing  model
@@ -159,7 +163,8 @@ class dft_spinQA(Model):
         abinitio_run,
         perturb_distance=0.5,
         moveinout_distance=0.5,
-        perturb_species=["Ni", "Mn", "Co", "Fe", "Ti", "Nb"],
+        perturb_species=None,
+        trial_weights=None,
     ):
         """
 
@@ -167,15 +172,27 @@ class dft_spinQA(Model):
         ----------
         abinitio_run: runner object
             Runner (manager) of external solver program
-        save_history: boolean
-        l_update_basestruct: boolean
-        check_ion_move: boolean
-        ion_move_tol: float
+        perturb_distance: float
+            Displacement length of the "perturb" trial step
+        moveinout_distance: float
+            Displacement length of the "moveinout" trial step
+        perturb_species: list of str
+            Species from which the central atom of a trial step is chosen
+        trial_weights: dict
+            Relative weights of the trial types
+            ("perturb", "moveinout", "spinflip")
         """
         self.matcher = StructureMatcher(primitive_cell=False, allow_subset=False)
         self.abinitio_run = abinitio_run
         self.perturb_distance = perturb_distance
-        self.perturb_species = perturb_species
+        if perturb_species is None:
+            perturb_species = list(DEFAULT_PERTURB_SPECIES)
+        self.perturb_species = list(perturb_species)
+        if trial_weights is None:
+            trial_weights = DEFAULT_TRIAL_WEIGHTS
+        self.trial_types = list(trial_weights.keys())
+        w = np.array([trial_weights[k] for k in self.trial_types], dtype=float)
+        self.trial_probs = w / w.sum()
         self.moveinout_distance = moveinout_distance
         self.NNanalyzer = CutOffDictNN.from_preset("vesta_2019")
 
@@ -288,19 +305,19 @@ class dft_spinQA(Model):
         numAtoms = len(config.structure)
 
         
-        # Randomly pick one atom
-        while True:
-            perturb_site = rand.choice(range(numAtoms))
-            if (
-                config.structure.sites[perturb_site].species_string
-                in self.perturb_species
-            ):
-                break
+        # Randomly pick one atom of the species allowed to be perturbed
+        candidates = [
+            i
+            for i in range(numAtoms)
+            if config.structure.sites[i].species_string in self.perturb_species
+        ]
+        if not candidates:
+            raise InputError(
+                f"No site of species {self.perturb_species} found in the structure"
+            )
+        perturb_site = rand.choice(candidates)
 
-        trial_type = rand.choice(["perturb", "moveinout", "spinflip"])
-        #trial_type = rand.choice(["perturb", "moveinout"])
-        #trial_type = "spinflip"
-        #if rand.choice([True, False]):
+        trial_type = rand.choice(self.trial_types, p=self.trial_probs)
         if trial_type == "perturb":
             # Move it in a random direction
             logger.info("LPR: trial type is perturb")

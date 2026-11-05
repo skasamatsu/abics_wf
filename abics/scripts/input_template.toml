@@ -11,6 +11,16 @@ sample_frequency =
 print_frequency = 
 reload = false
 
+# Optional; used only by abics_spinqa (abics/scripts/main_spinqa.py)
+# [sampling.spinQA]
+# perturb_distance = 0.5
+# moveinout_distance = 0.5
+# perturb_species = ["Ni", "Mn", "Co", "Fe", "Ti", "Nb"]
+# [sampling.spinQA.trial_weights]  # relative weights; omitted types get 0
+# perturb = 1.0
+# moveinout = 1.0
+# spinflip = 1.0
+
 [sampling.solver]
 type = 
 path = 
