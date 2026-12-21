@@ -11,7 +11,7 @@ def test_defaults():
     assert p.perturb_distance == 0.5
     assert p.moveinout_distance == 0.5
     assert p.perturb_species == ["Ni", "Mn", "Co", "Fe", "Ti", "Nb"]
-    assert p.trial_weights == {"perturb": 1.0, "moveinout": 1.0, "spinflip": 1.0}
+    assert p.trial_weights == {"perturb": 1.0, "moveinout": 1.0, "spinflip": 0.0}
 
 
 def test_override():
@@ -35,7 +35,8 @@ def test_override():
         p.trial_weights,
     )
     assert np.isclose(m.trial_probs.sum(), 1.0)
-    assert m.trial_probs[m.trial_types.index("moveinout")] == 0.0
+    # trial types with zero weight are dropped from the active set
+    assert "moveinout" not in m.trial_types
 
 
 @pytest.mark.parametrize(

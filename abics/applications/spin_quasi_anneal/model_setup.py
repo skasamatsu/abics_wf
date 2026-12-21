@@ -148,7 +148,8 @@ def perturb_structure(st: Structure, distance: float) -> None:
 
 
 DEFAULT_PERTURB_SPECIES = ("Ni", "Mn", "Co", "Fe", "Ti", "Nb")
-DEFAULT_TRIAL_WEIGHTS = {"perturb": 1.0, "moveinout": 1.0, "spinflip": 1.0}
+# spinflip needs a VASP build with occupation matrix control, so it is off by default
+DEFAULT_TRIAL_WEIGHTS = {"perturb": 1.0, "moveinout": 1.0, "spinflip": 0.0}
 
 
 class dft_spinQA(Model):

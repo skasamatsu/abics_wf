@@ -19,7 +19,7 @@ reload = false
 # [sampling.spinQA.trial_weights]  # relative weights; omitted types get 0
 # perturb = 1.0
 # moveinout = 1.0
-# spinflip = 1.0
+# spinflip = 0.0  # needs VASP with occupation matrix control
 
 [sampling.solver]
 type = 

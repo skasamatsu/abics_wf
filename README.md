@@ -140,10 +140,9 @@ coords = [[0.5, 0.5, 0.5], [0.5, 0.0, 0.0], [0.0, 0.5, 0.0], [0.0, 0.0, 0.5]]
 ```
 
 If `[sampling.spinQA]` is omitted, the defaults are 0.5 Å for both distances,
-`perturb_species = ["Ni", "Mn", "Co", "Fe", "Ti", "Nb"]`, and equal weights
-for all three perturbation types (which requires the patched VASP). The
-calculations in the paper used `perturb = 1.0, moveinout = 1.0`: displacement
-is chosen half of the time, and `moveinout` then picks compression or
+`perturb_species = ["Ni", "Mn", "Co", "Fe", "Ti", "Nb"]`, and weights of
+`perturb = 1.0, moveinout = 1.0, spinflip = 0.0`. These are the weights used
+for the calculations in the paper: displacement is chosen half of the time, and `moveinout` then picks compression or
 decompression with equal probability, so each of those is chosen a quarter of
 the time.
 
