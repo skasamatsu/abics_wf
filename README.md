@@ -1,98 +1,244 @@
-# abICS
-abICS is a software framework for training a machine learning model to
-reproduce first-principles energies and then using the model to perform
-configurational sampling in disordered systems.
-Specific emphasis is placed on multi-component solid state systems such as metal and oxide alloys.
-The current version of abics can use neural network models implemented in aenet to be used as 
-the machine learning model. As of this moment, abICS can also generate Quantum Espresso, VASP, 
-and OpenMX input files for obtaining the reference training data for the machine learning model.
+# abICS-LPR: local perturbation-relaxation for charge/spin order in DFT+*U*
 
-## Requirement
+This repository is a **research fork of [abICS](https://github.com/issp-center-dev/abICS)**
+that adds the *local perturbation-relaxation* (LPR) method for optimizing the
+electronic configuration (charge and spin order) in DFT+*U* calculations of
+transition metal oxides.
 
-- python3 (>=3.9)
-- numpy
-- scipy
-- toml (for parsing input files)
-- mpi4py (for parallel tempering)
-  - This requires one of the MPI implementation
-- pymatgen (>=2022.1.20) (for using Structure as a configuration)
-  - This requires Cython
-- qe-tools (for parsing QE I/O)
+It is not the official abICS distribution. If you want abICS for
+configurational sampling of disordered systems (lattice-gas Monte Carlo with
+machine-learning potentials), use the
+[upstream repository](https://github.com/issp-center-dev/abICS) and its
+[manual](https://issp-center-dev.github.io/abICS/docs/master/en/html/index.html).
+Everything upstream abICS provides is still present in this fork; the additions
+are described below.
 
-## Install abICS
+## What the LPR method does
 
-Pymatgen requires Cython but Cython will not be installed automatically,
-please make sure that this is installed,
+DFT+*U* calculations of transition metal oxides often converge to a metastable
+solution rather than the electronic ground state, because there are many ways
+to occupy the localized *d*/*f* orbitals on each site and many charge/spin
+arrangements over the sites of a supercell. LPR is a heuristic search over
+these solutions. Starting from an ordinary relaxed DFT+*U* calculation, it
+repeats three steps:
 
-``` bash
-$ python3 -m pip install Cython
+1. **Local perturbation.** Pick one atom at random from a list of target
+   species (typically the transition metals) and distort its surroundings.
+2. **Relaxation.** Run a full geometry optimization, starting from the wave
+   function of the last accepted step.
+3. **Accept or reject.** Accept the relaxed structure and its wave function
+   with the Metropolis probability min(1, exp(−Δ*E*/*k*<sub>B</sub>*T*)), where
+   *T* is a fictitious temperature. If rejected, the last accepted
+   structure/wave function pair is reused.
+
+The perturbations are meant to push the electronic system out of a local
+minimum:
+
+| Perturbation | Purpose | Name in the input file |
+|---|---|---|
+| Displace the target atom in a random direction | Induce spin flips | `perturb` |
+| Move its neighbours towards it (compression) or away from it (decompression) | Induce electron localization or delocalization | `moveinout` |
+| Flip the spin of one site through occupation matrix control, then release the constraint | Direct spin flip | `spinflip` |
+
+Neighbours are found with pymatgen's `CutOffDictNN` using the VESTA bond
+cutoffs. The first two perturbations are the ones described in the paper; the
+third is an additional option in the code.
+
+The structure and wave function of the current state are saved at every
+step, so the low-energy configurations found along the way can be analysed
+afterwards. The
+method does not guarantee convergence to the ground state; several independent
+runs are recommended.
+
+## What this fork adds to abICS
+
+- `abics_spinqa`, a driver for LPR runs (`abics/scripts/main_spinqa.py`), and
+  the model behind it (`abics/applications/spin_quasi_anneal/`).
+- Wave function handling in the VASP interface: the `WAVECAR` of the last
+  accepted step is fed to the next calculation and saved at each step.
+- Reading on-site occupation matrices from `OUTCAR` and writing `OCCMATRIX`
+  files for occupation matrix control.
+- Single-stepping: `abics_spinqa` writes the input for the next DFT
+  calculation and exits, so that the DFT code is run by your own job script
+  rather than from inside abICS.
+
+In the code and input files the method is called `spinQA` (its working name);
+in the paper it is called LPR. They are the same thing.
+
+## Requirements
+
+- Python 3.9 or later, with numpy, scipy, toml, mpi4py (and an MPI library),
+  pymatgen and qe-tools. These are the same as for upstream abICS.
+- [VASP](https://www.vasp.at/) for the DFT+*U* calculations. LPR is
+  implemented for the VASP interface only.
+- For the `spinflip` perturbation only: a VASP build with the occupation
+  matrix control patch (the `OCCEXT` tag and `OCCMATRIX` file).
+
+## Installation
+
+Install from source. The package is still named `abics`, so it replaces any
+upstream abICS in the same Python environment; a separate virtual environment
+is recommended.
+
+```bash
+python3 -m pip install Cython
 ```
 
-mpi4py requires one of the MPI implementations such as OpenMPI,
-please make sure that this is also installed.
-In the case of using homebrew on macOS, for example,
-
-``` bash
-$ brew install open-mpi
+```bash
+git clone https://github.com/skasamatsu/abics_wf
 ```
 
-After installing Cython and MPI,
-
-``` bash
-$ python3 -m pip install abics
+```bash
+python3 -m pip install ./abics_wf
 ```
 
-will install abICS and dependencies.
+## Running an LPR calculation
 
-If you want to change the directory where abICS is installed,
-add `--user` option or `--prefix=DIRECTORY` option to the above command as
+### Input
 
-``` bash
-$ python3 -m pip install --user abics
+`abics_spinqa` reads the same kind of TOML file as `abics_sampling`. The parts
+that matter for LPR are:
+
+```toml
+[sampling]
+nreplicas = 4            # number of runs carried out side by side
+nprocs_per_replica = 1
+kTstart = 1000.0         # fictitious temperature (K)
+kTend = 1000.0
+nsteps = 2               # each invocation advances one step; see "Run loop"
+RXtrial_frequency = 1000000   # no replica exchange: replicas are independent runs
+sample_frequency = 1     # must be 1
+print_frequency = 1
+
+[sampling.spinQA]
+perturb_distance = 0.5       # displacement of the target atom (angstrom)
+moveinout_distance = 0.5     # displacement of each neighbour (angstrom)
+perturb_species = ["Ni"]     # species that may be chosen as the target atom
+
+[sampling.spinQA.trial_weights]   # relative weights; omitted types get 0
+perturb = 1.0
+moveinout = 2.0
+spinflip = 0.0
+
+[sampling.solver]
+type = "vasp"
+path = "vasp_std"
+base_input_dir = "./baseinput"    # INCAR, KPOINTS, POTCAR for the relaxation
+run_scheme = "mpi_spawn_ready"
+
+[config]
+unitcell = [[4.17, 0.0, 0.0], [0.0, 4.17, 0.0], [0.0, 0.0, 4.17]]
+supercell = [2, 2, 2]
+
+[[config.base_structure]]
+type = "Ni"
+coords = [[0.0, 0.0, 0.0], [0.0, 0.5, 0.5], [0.5, 0.0, 0.5], [0.5, 0.5, 0.0]]
+
+[[config.base_structure]]
+type = "O"
+coords = [[0.5, 0.5, 0.5], [0.5, 0.0, 0.0], [0.0, 0.5, 0.0], [0.0, 0.0, 0.5]]
 ```
 
-For details of `pip` , see the manual of `pip` by `python3 -m pip help install`
+If `[sampling.spinQA]` is omitted, the defaults are 0.5 Å for both distances,
+`perturb_species = ["Ni", "Mn", "Co", "Fe", "Ti", "Nb"]`, and equal weights
+for all three perturbation types (which requires the patched VASP). Because
+`moveinout` chooses compression or decompression with equal probability,
+`perturb = 1.0, moveinout = 2.0` selects displacement, compression and
+decompression with equal probability.
 
-If you want to install abICS from source, see [wiki page](https://github.com/issp-center-dev/abICS/wiki/Install)
+The base `INCAR` should describe a spin-polarized DFT+*U* geometry
+optimization that writes a `WAVECAR`.
 
-## License
+### Run loop
 
-The distribution of the program package and the source codes follow GNU General Public License version 3 ([GPL v3](http://www.gnu.org/licenses/gpl-3.0.en.html)). 
+Each invocation of `abics_spinqa` advances every replica by one DFT
+calculation:
 
-We hope that you cite the following article when you publish the results using abICS.
+1. Run `abics_spinqa`. It writes VASP input files to `<replica>/output` for
+   each replica, lists those directories in `rundirs.txt`, and exits.
+2. Run VASP in each directory listed in `rundirs.txt`.
+3. Run `abics_spinqa` again. It reads the results, applies the Metropolis
+   test, saves the step, prepares the input for the next trial, and exits.
+4. Repeat steps 2 and 3. The number of LPR steps is the number of times this
+   loop is repeated, not `nsteps`.
 
-Shusuke Kasamatsu, Yuichi Motoyama, Kazuyoshi Yoshimi, Tatsumi Aoyama, “Configuration sampling in multi-component multi-sublattice systems enabled by ab Initio Configuration Sampling Toolkit (abICS)”, [accepted in STAM: Methods](https://doi.org/10.1080/27660400.2023.2284128) ([arXiv:2309.04769](https://arxiv.org/abs/2309.04769).)
+A job script therefore looks like this:
 
-Bibtex:
-
+```bash
+mpiexec -np 4 abics_spinqa input.toml
+for step in $(seq 1 500); do
+    for d in $(cat rundirs.txt); do
+        (cd $d && mpiexec -np 32 vasp_std > stdout.log)
+    done
+    mpiexec -np 4 abics_spinqa input.toml
+done
 ```
+
+The first DFT calculation (step 0) is the relaxation of the initial structure;
+its structure and wave function are saved like those of any other step.
+
+### Output
+
+In each replica directory (`0/`, `1/`, ...):
+
+| File | Contents |
+|---|---|
+| `obs.dat` | Step number, temperature and total energy at each step |
+| `structure.N.vasp` | Relaxed structure at step N |
+| `structure_norel.N.vasp` | Perturbed structure before relaxation at step N |
+| `WAVECAR.N` | Wave function at step N |
+| `minE.vasp` | Structure (before relaxation) of the lowest-energy step so far |
+
+## Relation to upstream abICS
+
+This fork tracks the `develop` branch of upstream abICS. The original
+functionality (`abics_sampling`, `abics_mlref`, `abics_train`, `st2abics` and
+the rest) is unchanged, and the upstream manual applies to it:
+
+- [English manual](https://issp-center-dev.github.io/abICS/docs/master/en/html/index.html)
+- [Japanese manual](https://issp-center-dev.github.io/abICS/docs/master/ja/html/index.html)
+- [abICS official page](https://www.pasums.issp.u-tokyo.ac.jp/abics)
+
+LPR is not covered by the upstream manual; this README is its documentation
+for now.
+
+## Citation
+
+If you use the LPR method, please cite:
+
+> Shusuke Kasamatsu and Akihide Kuwabara, "Local perturbation-relaxation
+> method for optimization of charge/spin order in DFT+*U* calculations of
+> complex transition metal oxides", in preparation.
+
+Please also cite the abICS paper, on which this code is built:
+
+> Shusuke Kasamatsu, Yuichi Motoyama, Kazuyoshi Yoshimi and Tatsumi Aoyama,
+> "Configuration sampling in multi-component multi-sublattice systems enabled
+> by ab initio Configuration Sampling toolkit (abICS)",
+> [Sci. Technol. Adv. Mater. Methods 3, 2284128 (2023)](https://doi.org/10.1080/27660400.2023.2284128)
+> ([arXiv:2309.04769](https://arxiv.org/abs/2309.04769)).
+
+```bibtex
 @article{kasamatsu2023configuration,
-author = {Shusuke Kasamatsu, Yuichi Motoyama, Kazuyoshi Yoshimi and Tatsumi Aoyama},
-title = {Configuration sampling in multi-component multi-sublattice systems enabled by ab initio Configuration sampling toolkit ({abICS})},
-journal = {Science and Technology of Advanced Materials: Methods},
-volume = {0},
-number = {ja},
-pages = {2284128},
-year = {2023},
-publisher = {Taylor & Francis},
-doi = {10.1080/27660400.2023.2284128},
-URL = {https://doi.org/10.1080/27660400.2023.2284128},
-eprint = {https://doi.org/10.1080/27660400.2023.2284128}
+  author    = {Shusuke Kasamatsu and Yuichi Motoyama and Kazuyoshi Yoshimi and Tatsumi Aoyama},
+  title     = {Configuration sampling in multi-component multi-sublattice systems enabled by ab initio Configuration sampling toolkit ({abICS})},
+  journal   = {Science and Technology of Advanced Materials: Methods},
+  volume    = {3},
+  number    = {1},
+  pages     = {2284128},
+  year      = {2023},
+  publisher = {Taylor \& Francis},
+  doi       = {10.1080/27660400.2023.2284128}
 }
 ```
 
-## Official page
+## License
 
-https://www.pasums.issp.u-tokyo.ac.jp/abics
+This program is distributed under the GNU General Public License version 3
+([GPL v3](http://www.gnu.org/licenses/gpl-3.0.en.html)), the same license as
+upstream abICS.
 
-## Author
+## Authors
 
-Shusuke Kasamatsu, Yuichi Motoyama, Tatsumi Aoyama, Kazuyoshi Yoshimi
-
-## Manual
-
-[English online manual](https://issp-center-dev.github.io/abICS/docs/master/en/html/index.html)
-
-[Japanese online manual](https://issp-center-dev.github.io/abICS/docs/master/ja/html/index.html)
-
-[API reference](https://issp-center-dev.github.io/abICS/docs/api/master/html/index.html)
+- LPR method and this fork: Shusuke Kasamatsu
+- abICS: Shusuke Kasamatsu, Yuichi Motoyama, Tatsumi Aoyama, Kazuyoshi Yoshimi
