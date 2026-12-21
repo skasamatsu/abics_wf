@@ -117,7 +117,7 @@ perturb_species = ["Ni"]     # species that may be chosen as the target atom
 
 [sampling.spinQA.trial_weights]   # relative weights; omitted types get 0
 perturb = 1.0
-moveinout = 2.0
+moveinout = 1.0
 spinflip = 0.0
 
 [sampling.solver]
@@ -141,10 +141,11 @@ coords = [[0.5, 0.5, 0.5], [0.5, 0.0, 0.0], [0.0, 0.5, 0.0], [0.0, 0.0, 0.5]]
 
 If `[sampling.spinQA]` is omitted, the defaults are 0.5 Å for both distances,
 `perturb_species = ["Ni", "Mn", "Co", "Fe", "Ti", "Nb"]`, and equal weights
-for all three perturbation types (which requires the patched VASP). Because
-`moveinout` chooses compression or decompression with equal probability,
-`perturb = 1.0, moveinout = 2.0` selects displacement, compression and
-decompression with equal probability.
+for all three perturbation types (which requires the patched VASP). The
+calculations in the paper used `perturb = 1.0, moveinout = 1.0`: displacement
+is chosen half of the time, and `moveinout` then picks compression or
+decompression with equal probability, so each of those is chosen a quarter of
+the time.
 
 The base `INCAR` should describe a spin-polarized DFT+*U* geometry
 optimization that writes a `WAVECAR`.
