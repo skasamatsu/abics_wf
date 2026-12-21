@@ -371,6 +371,16 @@ class VASPSolver(SolverBase):
                     self.pos_info = Poscar.from_file(os.path.join(workdir, "CONTCAR"))
                     self.base_vasp_input.update({"POSCAR": self.pos_info})
 
+        def enable_onsite_matrix_output(self):
+            """
+            Make VASP print the onsite density matrices to OUTCAR
+            (LDAUPRINT >= 2), which is required by OnsiteMatrices.from_outcar.
+            """
+            if self.base_info is None:
+                raise AttributeError("Fail to set base_info.")
+            if int(self.base_info.get("LDAUPRINT", 0)) < 2:
+                self.base_info.update({"LDAUPRINT": 2})
+
         def write_input(self, output_dir):
             """
             Generate input files of the solver program.

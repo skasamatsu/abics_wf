@@ -766,6 +766,10 @@ class Runner:
             )
         else:
             solverinput.update_info_by_structure(structure)
+        if return_onsite_matrices and hasattr(
+            solverinput, "enable_onsite_matrix_output"
+        ):
+            solverinput.enable_onsite_matrix_output()
         if self.use_tmpdir and not prep_step and not post_step:
             if output_dir[0] == "/":
                 output_dir = output_dir[1:]

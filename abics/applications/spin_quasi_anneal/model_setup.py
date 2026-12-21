@@ -190,9 +190,18 @@ class dft_spinQA(Model):
         self.perturb_species = list(perturb_species)
         if trial_weights is None:
             trial_weights = DEFAULT_TRIAL_WEIGHTS
-        self.trial_types = list(trial_weights.keys())
-        w = np.array([trial_weights[k] for k in self.trial_types], dtype=float)
+        w_all = {k: float(v) for k, v in trial_weights.items()}
+        wmax = max(w_all.values(), default=0.0)
+        if not wmax > 0.0:
+            raise InputError("trial_weights must contain a positive weight")
+        # Trial types whose weight is negligible relative to the largest one
+        # are removed from the set of active trial types.
+        active = {k: v for k, v in w_all.items() if v > 1e-12 * wmax}
+        self.trial_types = list(active.keys())
+        w = np.array(list(active.values()))
         self.trial_probs = w / w.sum()
+        # Onsite matrices are needed (and read from OUTCAR) only for spin flips
+        self.use_onsite_matrices = "spinflip" in self.trial_types
         self.moveinout_distance = moveinout_distance
         self.NNanalyzer = CutOffDictNN.from_preset("vesta_2019")
 
@@ -227,15 +236,20 @@ class dft_spinQA(Model):
         structure0 = structure
         wavefunc0 = wavefunc
         occ_matrices0 = occ_matrices
-        energy, structure, wavefunc, occ_matrices = self.abinitio_run.submit(
+        results = self.abinitio_run.submit(
             structure,
             os.path.join(os.getcwd(), "output"),
             prep_step,
             post_step,
             wavefunc,
             return_wave=True,
-            return_onsite_matrices=True,
+            return_onsite_matrices=self.use_onsite_matrices,
         )
+        if self.use_onsite_matrices:
+            energy, structure, wavefunc, occ_matrices = results
+        else:
+            energy, structure, wavefunc = results
+            occ_matrices = None
 
         config.structure_norel = structure0
         config.wavefunc0 = wavefunc0
