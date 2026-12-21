@@ -345,9 +345,10 @@ class TemperatureRX_MPI(ParallelMC):
         if not self.Lreload:
             with open("obs.dat", "w") as output:
                 write_obs_header(output, self.mycalc, observer)
+                # The initial state is written out and kept in the saved history
+                # (so structure/WAVECAR indices stay aligned with Trank_hist),
+                # but it is not a sample: it does not enter the running average.
                 obs_step = observer.observe(self.mycalc, output, self.write_node)
-                obs[self.rank_to_T[self.rank]] += obs_step
-                obs[self.rank_to_T[self.rank]] += obs_step
                 if save_obs:
                     self.obs_save.append(obs_step)
                     self.Trank_hist.append(self.rank_to_T[self.rank])
