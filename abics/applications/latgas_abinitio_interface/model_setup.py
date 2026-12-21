@@ -256,8 +256,13 @@ class DFTLatticeGas(Model):
                     return hist[0]
 
         structure0 = structure
-        energy, structure = self.abinitio_run.submit(
-            structure, os.path.join(os.getcwd(), "output"), prep_step, post_step)
+        output_dir = os.path.join(os.getcwd(), "output")
+        if prep_step or post_step:
+            energy, structure = self.abinitio_run.submit(
+                structure, output_dir, prep_step, post_step
+            )
+        else:
+            energy, structure = self.abinitio_run.submit(structure, output_dir)
         if self.check_ion_move:
             relax_analy = analy.RelaxationAnalyzer(structure0, structure)
             data = relax_analy.get_percentage_bond_dist_changes()

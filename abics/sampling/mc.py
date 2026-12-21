@@ -193,9 +193,13 @@ class CanonicalMonteCarlo(MCAlgorithm):
             # where dW is the log of the proposal weight ratio.
             # dW = NaN means that no move could be proposed;
             # such a trial is counted in nfail and never accepted.
-            dconfig, dE, *opt = self.model.trialstep(
-                self.config, self.energy, prep_step, post_step
-            )
+            if prep_step or post_step:
+                # only models that support split (prepare/collect) runs take these
+                dconfig, dE, *opt = self.model.trialstep(
+                    self.config, self.energy, prep_step, post_step
+                )
+            else:
+                dconfig, dE, *opt = self.model.trialstep(self.config, self.energy)
             dW = opt[0] if len(opt) > 0 else 0.0
 
             if np.isnan(dW):

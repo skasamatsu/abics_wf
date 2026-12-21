@@ -783,7 +783,7 @@ class Runner:
             self.run.submit(self.solver_name, solverinput, output_dir)
         if post_step: # the solver was run outside of abICS; just read results
             logger.info(f"Reading calculation results from {output_dir}")
-        if return_wave is not None or return_onsite_matrices is not None:
+        if return_wave or return_onsite_matrices:
             results = self.output.get_results(output_dir, return_wave=return_wave, return_onsite_matrices=return_onsite_matrices)
         else:
             results = self.output.get_results(output_dir)

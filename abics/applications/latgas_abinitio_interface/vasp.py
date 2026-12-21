@@ -402,7 +402,8 @@ class VASPSolver(SolverBase):
                 #print("OCCEXT1")
                 # We've found that ALGO=Damped works best for occupation matrix control
                 self.base_info.update({"ALGO": "Damp"})
-            else:
+            elif "OCCEXT" in self.base_info:
+                # reset a flag left by an earlier step; leave plain inputs untouched
                 self.base_info.update({"OCCEXT": 0})
                 #print("OCCEXT0")
 

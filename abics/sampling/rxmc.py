@@ -326,7 +326,13 @@ class TemperatureRX_MPI(ParallelMC):
         self.accept_count = 0
         if not self.Lreload:
             # self.mycalc.config.shuffle()
-            self.mycalc.energy = self.mycalc.model.energy(self.mycalc.config, prep_step, post_step)
+            if prep_step or post_step:
+                # only models that support split (prepare/collect) runs take these
+                self.mycalc.energy = self.mycalc.model.energy(
+                    self.mycalc.config, prep_step, post_step
+                )
+            else:
+                self.mycalc.energy = self.mycalc.model.energy(self.mycalc.config)
             if post_step:
                 prep_step = True
                 post_step = False
