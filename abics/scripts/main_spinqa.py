@@ -66,6 +66,7 @@ from abics.applications.spin_quasi_anneal.params import SpinQAParams
 from abics.applications.spin_quasi_anneal.trial_log import SpinQAObserver
 from abics.applications.spin_quasi_anneal.config_params import (
     spinQA_config,
+    set_initial_state,
     DFTConfigParams,
 )
 
@@ -80,6 +81,7 @@ from abics.applications.latgas_abinitio_interface.base_solver import (
 )
 from abics.applications.latgas_abinitio_interface.params import DFTParams
 
+from abics.exception import InputError
 from abics.util import exists_on_all_nodes
 
 import logging
@@ -261,6 +263,14 @@ def main_spinqa(params_root: MutableMapping):
 
     spinqa_params = SpinQAParams.from_dict(params_sampling.get("spinQA"))
     logger.info(f"--spinQA parameters: {spinqa_params}")
+    if spinqa_params.init_dir is not None:
+        if dftparams.solver != "vasp":
+            raise InputError('"init_dir" is available only for the VASP solver')
+        if dftparams.perturb:
+            logger.warning(
+                "LPR: [sampling.solver] perturb is not 0, so step 0 will not start "
+                "exactly from the structure in init_dir"
+            )
     model = dft_spinQA(
         energy_calculator,
         perturb_distance=spinqa_params.perturb_distance,
@@ -397,6 +407,14 @@ def main_spinqa(params_root: MutableMapping):
         Lreload = True
     else:
         Lreload = False
+    if spinqa_params.init_dir is not None and not Lreload:
+        # The wave function is needed only to write the input of step 0
+        set_initial_state(
+            spinel_config,
+            spinqa_params.init_dir,
+            base_input_dir=dftparams.base_input_dir[0],
+            read_wavefunc=not post_step,
+        )
     observer = SpinQAObserver(
         comm,
         Lreload,

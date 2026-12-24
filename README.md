@@ -177,6 +177,26 @@ done
 The first DFT calculation (step 0) is the relaxation of the initial structure;
 its structure and wave function are saved like those of any other step.
 
+### Starting from a finished VASP run
+
+By default step 0 starts from the structure in `[config]` without a wave
+function. To start from the result of an earlier relaxation, give its directory:
+
+```toml
+[sampling.spinQA]
+init_dir = "/path/to/relaxed_run"   # CONTCAR and WAVECAR are read from here
+```
+
+Step 0 is still calculated, so that its energy is obtained with the settings in
+`baseinput`, but it starts from these positions and this wave function. The same
+start is used for all replicas. `init_dir` is read only until step 0 is finished.
+
+- The cell and composition must agree with `[config]`, with the atoms of each
+  species in the same order.
+- `ISTART` in `baseinput/INCAR` must not be 0.
+- `MAGMOM` is taken from `baseinput/INCAR` as always; abICS prints a warning if it
+  differs from the `INCAR` in `init_dir`.
+
 ### Output
 
 In each replica directory (`0/`, `1/`, ...):

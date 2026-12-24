@@ -12,6 +12,7 @@ import pytest
 from pymatgen.core import Structure
 
 from abics.applications.latgas_abinitio_interface.vasp import read_run_status
+from abics.exception import InputError
 from abics.scripts.main_spinqa import main_spinqa
 
 L = 4.17
@@ -223,3 +224,103 @@ def test_read_run_status(tmp_path, kwargs, expected):
     assert s["max_electron_error"] == (None if error is None else pytest.approx(error, abs=1e-6))
     assert (s["bad_scf_steps"], s["last_scf_bad"]) == (bad_steps, last_bad)
     assert (s["ionic_steps"], s["scf_steps"], s["nelm_hits"]) == (1, 8, 1)
+
+
+def make_init_dir(shift=0.05, species=("Ni", "O"), cell=L, wavecar=b"init-wave", incar="ISTART = 0\n"):
+    os.mkdir("init")
+    frac = np.array(FCC + [(c[0] + 0.5, c[1], c[2]) for c in FCC])
+    st = Structure(np.eye(3) * cell, [species[0]] * 4 + [species[1]] * 4, frac)
+    st = Structure(st.lattice, st.species, st.cart_coords + shift, coords_are_cartesian=True)
+    st.to(fmt="poscar", filename="init/CONTCAR")
+    with open("init/WAVECAR", "wb") as f:
+        f.write(wavecar)
+    with open("init/INCAR", "w") as f:
+        f.write(incar)
+    return st
+
+
+def test_init_dir(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    make_baseinput()
+    init = make_init_dir()
+    params = make_params(init_dir="init", log={"trials": True})
+    abics(params)
+    # step 0 is calculated from the given positions and wave function
+    assert read("0/output/WAVECAR") == b"init-wave"
+    written = Structure.from_file("0/output/POSCAR")
+    assert np.allclose(written.cart_coords, init.cart_coords, atol=1e-8)
+    energy = mock_vasp("0/output")
+    after_step0 = read("0/output/WAVECAR")
+    abics(params)
+    start = Structure.from_file("0/structure_norel.0.vasp")
+    assert np.allclose(start.cart_coords, init.cart_coords, atol=1e-8)
+    assert float(open("0/obs.dat").readlines()[-1].split()[-1]) == pytest.approx(energy)
+    # the first trial starts from the result of step 0, not from init_dir again
+    assert read("0/output/WAVECAR") == after_step0
+    # once the run has started, init_dir is not needed any more
+    os.remove("init/CONTCAR")
+    os.remove("init/WAVECAR")
+    for _ in range(3):
+        mock_vasp("0/output")
+        abics(params)
+    assert len(open("0/trials.csv").readlines()) == 5
+
+
+def test_init_dir_same_as_copying(tmp_path, monkeypatch):
+    """init_dir does the same as copying the files by hand before step 0"""
+    result = {}
+    for name in ("copy", "init_dir"):
+        (tmp_path / name).mkdir()
+        monkeypatch.chdir(tmp_path / name)
+        make_baseinput()
+        make_init_dir()
+        if name == "init_dir":
+            params = make_params(init_dir="init")
+            energies = run_loop(params, 6)
+        else:
+            params = make_params()
+            abics(params)
+            with open("0/output/POSCAR", "wb") as f:
+                f.write(read("init/CONTCAR"))
+            with open("0/output/WAVECAR", "wb") as f:
+                f.write(read("init/WAVECAR"))
+            energies = []
+            for _ in range(6):
+                energies.append(mock_vasp("0/output"))
+                abics(params)
+        poscar = Structure.from_file("0/output/POSCAR").cart_coords
+        result[name] = energies, poscar, read("0/rand_state.pickle")
+    a, b = result["copy"], result["init_dir"]
+    assert a[0] == pytest.approx(b[0], abs=1e-9)
+    assert np.allclose(a[1], b[1], atol=1e-8)
+    assert a[2] == b[2]
+
+
+@pytest.mark.parametrize(
+    "init, incar, message",
+    [
+        ({"wavecar": b""}, None, "WAVECAR is missing or empty"),
+        ({"species": ("Ni", "S")}, None, "composition"),
+        ({"cell": L + 0.1}, None, "cell"),
+        ({}, "ISTART = 0\n", "ISTART"),
+        (None, None, "CONTCAR is missing or empty"),
+    ],
+)
+def test_init_dir_errors(tmp_path, monkeypatch, init, incar, message):
+    monkeypatch.chdir(tmp_path)
+    make_baseinput(incar or "ISTART = 1\n")
+    if init is not None:
+        make_init_dir(**init)
+    with pytest.raises(InputError, match=message):
+        main_spinqa(make_params(init_dir="init"))
+    assert not os.path.exists("0")  # nothing has been written
+
+
+def test_init_dir_warnings(tmp_path, monkeypatch, caplog):
+    monkeypatch.chdir(tmp_path)
+    make_baseinput("ISTART = 1\nMAGMOM = 4*1.0 4*0.0\n")
+    make_init_dir(shift=1.0, incar="MAGMOM = 2*1.0 2*-1.0 4*0.0\n")
+    caplog.set_level("WARNING", logger="main")
+    abics(make_params(init_dir="init"))
+    assert "MAGMOM" in caplog.text
+    assert "same order" in caplog.text

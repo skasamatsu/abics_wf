@@ -30,6 +30,8 @@ class SpinQAParams:
         self.moveinout_distance = 0.5
         self.perturb_species = list(DEFAULT_PERTURB_SPECIES)
         self.trial_weights = dict(DEFAULT_TRIAL_WEIGHTS)
+        # directory of a finished VASP run to start from (None: the [config] structure)
+        self.init_dir = None
         # [sampling.spinQA.log]: both off by default
         self.log_trials = False
         self.keep_outputs = []
@@ -49,6 +51,7 @@ class SpinQAParams:
             "moveinout_distance",
             "perturb_species",
             "trial_weights",
+            "init_dir",
             "log",
         }
         unknown = set(d) - known
@@ -93,6 +96,11 @@ class SpinQAParams:
                 raise InputError('"trial_weights" must have a positive total')
             params.trial_weights = weights
 
+        if "init_dir" in d:
+            if not isinstance(d["init_dir"], str) or not d["init_dir"]:
+                raise InputError('"init_dir" must be the name of a directory')
+            params.init_dir = d["init_dir"]
+
         if "log" in d:
             log = d["log"]
             if not isinstance(log, dict):
@@ -122,6 +130,7 @@ class SpinQAParams:
             f"moveinout_distance={self.moveinout_distance}, "
             f"perturb_species={self.perturb_species}, "
             f"trial_weights={self.trial_weights}, "
+            f"init_dir={self.init_dir!r}, "
             f"log_trials={self.log_trials}, "
             f"keep_outputs={self.keep_outputs})"
         )

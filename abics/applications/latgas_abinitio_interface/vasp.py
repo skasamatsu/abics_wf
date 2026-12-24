@@ -495,11 +495,11 @@ class VASPSolver(SolverBase):
                 self.base_info.update({"OCCEXT": 0})
                 #print("OCCEXT0")
 
+            self.base_vasp_input.write_input(output_dir=output_dir)
+
             if self.wavefunc is not None:
                 with open(os.path.join(output_dir, "WAVECAR"), 'wb') as fi:
                     fi.write(self.wavefunc.__str__())
-            
-            self.base_vasp_input.write_input(output_dir=output_dir)
 
         def cl_args(self, nprocs, nthreads, workdir):
             """
