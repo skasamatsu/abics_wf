@@ -24,6 +24,11 @@ def scf_block(ionic, scf, moments, shift=0.0):
     return text
 
 
+EDIFF = "----- aborting loop because EDIFF is reached -----\n"
+NELM = "----- aborting loop EDIFF was not reached (unconverged)  -----\n"
+STOP = "----- aborting loop because hard stop was set -----\n"
+
+
 def moment_block(moments):
     text = " magnetization (x)\n \n# of ion       s       p       d       tot\n" + "-" * 42 + "\n"
     for i, m in enumerate(moments):
@@ -36,12 +41,14 @@ def full_outcar(states, shift=0.0):
     text = ""
     for i, m in enumerate(states):
         # the SCF steps before the last one must not matter
-        text += scf_block(i + 1, 1, m[::-1], shift=0.4) + scf_block(i + 1, 2, m, shift) + moment_block(m)
+        text += scf_block(i + 1, 1, m[::-1], shift=0.4) + scf_block(i + 1, 2, m, shift)
+        text += EDIFF + moment_block(m)
     return text + moment_block(states[-1])  # VASP prints them again at the end
 
 
 def fake_vasp():
-    """Follows plan.json: site moments of each ionic step and the final energy"""
+    """Follows plan.json: site moments of each ionic step, those (from 1) without SCF
+    convergence and the energy; an interrupted ionic step has a meaningless energy"""
     with open("plan.json") as f:
         plan = json.load(f)
 
@@ -58,9 +65,12 @@ def fake_vasp():
                 if stopped():
                     break
             n += 1
+            bad = n in plan.get("unconverged", [])
+            out.write(STOP if stopped() else NELM if bad else EDIFF)
+            energy = plan["energy"] + (700.0 if stopped() else 0.0)
             out.write(moment_block(m))
             out.flush()
-            osz.write("%4d F= %.8E E0= %.8E  d E =0.0  mag= 1.0\n" % ((n,) + (plan["energy"],) * 2))
+            osz.write("%4d F= %.8E E0= %.8E  d E =0.0  mag= 1.0\n" % (n, energy, energy))
             osz.flush()
             shutil.copyfile("POSCAR", "CONTCAR")
             if stopped():

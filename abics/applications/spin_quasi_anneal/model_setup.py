@@ -486,6 +486,10 @@ class dft_spinQA(Model):
                 # number of the Metropolis test is still drawn.
                 logger.info(f"LPR: charge/spin state unchanged, trial rejected: {found}")
                 self.last_trial["early_rejected"] = True
+                # for the log: the last energy is that of an interrupted SCF cycle
+                self.last_trial["energy_trial"] = unchanged.energy_of_step(
+                    os.path.join(os.getcwd(), "output", "OSZICAR"), found.get("ionic_step")
+                )
                 dE = float("inf")
 
         return dconfig, dE

@@ -234,7 +234,8 @@ cores used by VASP, leave one core free. Do not use this option on systems that 
 allow any process besides the MPI ranks.
 
 - A trial is stopped only if **all** sites are within both tolerances. The check is
-  repeated after every ionic step, so a state that changes and then comes back is also
+  made after every ionic step whose SCF cycle reached `EDIFF` (a step that used all
+  `NELM` SCF steps is never a reason to stop), so a state that changes and then comes back is also
   recognized. A trial that is stopped is never accepted, whatever its energy.
 - The `INCAR` needs `ISPIN = 2` and `LORBIT >= 10` (site moments), and should have
   `LDAUPRINT >= 1` (onsite density matrices; otherwise only the moments are compared).
@@ -286,7 +287,7 @@ Columns of `trials.csv` (an empty field means "not available"):
 | `max_electron_error` | Largest deviation of the number of electrons from `NELECT` in any SCF step |
 | `bad_scf_steps` | Number of SCF steps where it is larger than 0.0005 |
 | `last_scf_bad` | 1 if this happened in the last SCF step of an ionic step, so that its forces are suspect |
-| `early_rejected` | 1 if the trial was stopped because the state was unchanged (see "Rejecting unchanged trials early"); `energy_trial` is then the energy of the unfinished relaxation |
+| `early_rejected` | 1 if the trial was stopped because the state was unchanged (see "Rejecting unchanged trials early"); `energy_trial` is then the energy of the ionic step where this was found |
 
 The status is only recorded: as before, a trial whose VASP run did not converge
 or end normally is still judged by its last energy.

@@ -19,8 +19,8 @@ Early rejection of LPR trials that stay in the same charge/spin state.
 
 abICS writes the site moments and onsite density matrices of the current (last
 accepted) state to output/REFERENCE_STATE.json together with the input of a trial.
-abics_spinqa_watch runs VASP, compares the state after every ionic step with this
-file and, if nothing has changed, writes output/UNCHANGED.json and stops VASP with a
+abics_spinqa_watch runs VASP, compares the state after every ionic step whose SCF cycle
+converged with this file and, if nothing has changed, writes output/UNCHANGED.json and stops VASP with a
 STOPCAR. abICS then rejects the trial.
 
 This module is also the wrapper around VASP, which runs next to VASP on a compute node:
@@ -48,17 +48,20 @@ class SiteStateParser:
 
     states is the number of ionic steps read so far, state that of the last one:
     {"moments": [m, ...], "matrices": {"atom": [spin 1, spin 2]}}
+    converged tells whether the SCF cycle of that step reached EDIFF.
     """
 
     def __init__(self):
         self.states = 0
         self.state = None
+        self.converged = False
         self._matrices = {}
         self._atom = None  # atom whose matrices are being read
         self._dim = 0
         self._rows = None
         self._moments = None
         self._scf = False  # an SCF step has been seen since the last state
+        self._ediff = False  # EDIFF has been reached in the last SCF step
 
     def feed(self, line):
         if self._moments is not None:  # inside "magnetization (x)"
@@ -71,6 +74,7 @@ class SiteStateParser:
             elif words and words[0] == "tot":
                 if self._scf:  # VASP prints the last moments again when it ends
                     self.state = {"moments": self._moments, "matrices": self._matrices}
+                    self.converged = self._ediff
                     self.states += 1
                     self._matrices, self._scf = {}, False
                 self._moments = None
@@ -93,7 +97,9 @@ class SiteStateParser:
         elif "occupancies and eigenvectors" in line:
             self._atom = None
         elif "Iteration" in line:
-            self._scf = True
+            self._scf, self._ediff = True, False
+        elif "EDIFF is reached" in line:
+            self._ediff = True
         elif line.strip() == "magnetization (x)":
             self._atom = None
             self._moments = []
@@ -207,6 +213,19 @@ def read_unchanged(output_dir):
         return None
 
 
+def energy_of_step(oszicar, ionic_step):
+    """Energy (E0, as used by abICS) of an ionic step in an OSZICAR; None: not found"""
+    try:
+        with open(oszicar, "r", errors="replace") as f:
+            for line in f:
+                m = re.match(r"\s*(\d+)\s+F=.*?E0=\s*(\S+)", line)
+                if m and int(m.group(1)) == ionic_step:
+                    return float(m.group(2))
+    except (OSError, ValueError):
+        pass
+    return None
+
+
 class Watcher:
     """Follow the OUTCAR in the current directory while VASP is running"""
 
@@ -253,8 +272,10 @@ class Watcher:
             n = self.parser.states
             self.parser.feed(line.decode(errors="replace"))
             if self.parser.states > n:
-                changes = compare_states(self.parser.state, ref["state"])
                 found = None
+                if not self.parser.converged:  # NELM reached: the state is not final
+                    continue
+                changes = compare_states(self.parser.state, ref["state"])
                 if self.parser.states >= ref["min_ionic_steps"] and is_unchanged(
                     changes, ref["moment_tol"], ref["occupation_tol"]
                 ):

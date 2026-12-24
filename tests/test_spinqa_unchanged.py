@@ -33,10 +33,11 @@ NEAR_A = [1.9, -1.95, 2.0, -2.0, 0.05, 0.0, 0.0, 0.0]
 FAKE = [sys.executable, fake.__file__]
 
 
-def watch(states, energy=-50.0, sleep=0.02, cwd=".", command=None):
+def watch(states, energy=-50.0, sleep=0.02, cwd=".", command=None, unconverged=()):
     """Run the stand-in under abics_spinqa_watch; returns (exit status, ionic steps)"""
     with open(os.path.join(cwd, "plan.json"), "w") as f:
-        json.dump({"states": states, "energy": energy, "sleep": sleep}, f)
+        plan = {"states": states, "energy": energy, "sleep": sleep}
+        json.dump({**plan, "unconverged": list(unconverged)}, f)
     env = dict(os.environ)
     root = os.path.dirname(os.path.dirname(unchanged.__file__))
     env["PYTHONPATH"] = os.path.dirname(os.path.dirname(root)) + ":" + env.get("PYTHONPATH", "")
@@ -125,6 +126,33 @@ def test_watch(rundir, states, min_ionic_steps, stopped_after):
         assert found["ionic_step"] == stopped_after
         assert stopped_after <= steps < len(states)
     assert not os.path.exists("STOPCAR")
+
+
+@pytest.mark.parametrize(
+    "unconverged, stopped_after", [([1], 2), ([1, 2, 4], 3), (range(1, 9), None)]
+)
+def test_watch_unconverged(rundir, unconverged, stopped_after):
+    """An ionic step that used all NELM steps is never a reason to stop"""
+    reference()
+    status, steps = watch([NEAR_A] * 8, unconverged=unconverged)
+    found = unchanged.read_unchanged(".")
+    assert status == 0
+    if stopped_after is None:
+        assert found is None and steps == 8
+    else:
+        assert found["ionic_step"] == stopped_after and steps < 8
+
+
+def test_energy_of_step(tmp_path):
+    f = tmp_path / "OSZICAR"
+    f.write_text(
+        "DAV:  12    -0.1E+04   -0.1E-05\n"
+        "   1 F= -.11040399E+04 E0= -.11040118E+04  d E =-.110404E+04  mag=    10.0000\n"
+        "   2 F= -.75050593E+03 E0= -.75046745E+03  d E =0.353534E+03  mag=     8.0026\n"
+    )
+    assert unchanged.energy_of_step(f, 1) == pytest.approx(-1104.0118)
+    assert unchanged.energy_of_step(f, 3) is None
+    assert unchanged.energy_of_step(tmp_path / "none", 1) is None
 
 
 def test_watch_leftovers(rundir):
