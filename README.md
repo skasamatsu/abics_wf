@@ -227,9 +227,11 @@ before VASP has ended; use a script, or `bash -c "..."`, if shell syntax is need
 
 `abics_spinqa_watch` is an additional process for each running VASP, on the node of the
 batch script. It has one thread, is not an MPI rank and sleeps nearly all the time: it
-looks at the `OUTCAR` every 5 seconds (`--interval`). On systems that do not allow any
-process besides the MPI ranks, or that bind the batch script to the cores used by VASP,
-leave one core free or do not use this option.
+looks at the `OUTCAR` every 5 seconds (`--interval`), which took about 0.5 s of CPU time
+in 1300 s for a 28 MB `OUTCAR`. There is normally no need to reserve a core for it. If
+VASP turns out to be slower with it, for example because the batch script is bound to the
+cores used by VASP, leave one core free. Do not use this option on systems that do not
+allow any process besides the MPI ranks.
 
 - A trial is stopped only if **all** sites are within both tolerances. The check is
   repeated after every ionic step, so a state that changes and then comes back is also
