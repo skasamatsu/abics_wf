@@ -221,6 +221,16 @@ abics_spinqa_watch $d mpiexec -np 32 vasp_std > $d/stdout.log
 
 Without the option the command is just run, so this line can always be used.
 
+Everything after the directory is the usual command for VASP on your system
+(`mpiexec`, `srun`, a script, ...). It is started in that directory and must not return
+before VASP has ended; use a script, or `bash -c "..."`, if shell syntax is needed.
+
+`abics_spinqa_watch` is an additional process for each running VASP, on the node of the
+batch script. It has one thread, is not an MPI rank and sleeps nearly all the time: it
+looks at the `OUTCAR` every 5 seconds (`--interval`). On systems that do not allow any
+process besides the MPI ranks, or that bind the batch script to the cores used by VASP,
+leave one core free or do not use this option.
+
 - A trial is stopped only if **all** sites are within both tolerances. The check is
   repeated after every ionic step, so a state that changes and then comes back is also
   recognized. A trial that is stopped is never accepted, whatever its energy.

@@ -23,18 +23,18 @@ abics_spinqa_watch runs VASP, compares the state after every ionic step with thi
 file and, if nothing has changed, writes output/UNCHANGED.json and stops VASP with a
 STOPCAR. abICS then rejects the trial.
 
-This module is also used by the wrapper around VASP, so it must not import MPI.
+This module is also the wrapper around VASP, which runs next to VASP on a compute node:
+standard library only (no MPI; NumPy would start a thread per core).
 """
 
 import argparse
 import json
+import math
 import os
 import re
 import signal
 import subprocess
 import sys
-
-import numpy as np
 
 REFERENCE = "REFERENCE_STATE.json"
 UNCHANGED = "UNCHANGED.json"
@@ -108,6 +108,19 @@ def read_site_state(outcar):
     return parser.state
 
 
+def _flat(matrices):
+    return [x for matrix in matrices for row in matrix for x in row]
+
+
+def _largest_change(a, b):
+    """(|a[i] - b[i]|, i) with the largest difference; None if one is not a number"""
+    diff = [abs(x - y) for x, y in zip(a, b)]
+    if not all(math.isfinite(d) for d in diff):
+        return None
+    largest = max(diff)
+    return largest, diff.index(largest)
+
+
 def compare_states(state, reference):
     """
     Largest changes between two states
@@ -120,29 +133,28 @@ def compare_states(state, reference):
             matrices (None if neither state has any)
         None if the states cannot be compared
     """
-    a, b = np.array(state["moments"]), np.array(reference["moments"])
-    if len(a) == 0 or a.shape != b.shape:
-        return None
+    a, b = state["moments"], reference["moments"]
     ma, mb = state["matrices"], reference["matrices"]
-    if ma.keys() != mb.keys():
+    if len(a) == 0 or len(a) != len(b) or ma.keys() != mb.keys():
         return None
-    diff = np.abs(a - b)
-    if not np.all(np.isfinite(diff)):
+    moment = _largest_change(a, b)
+    if moment is None:
         return None
-    i = int(np.argmax(diff))
     changes = {
-        "moment": float(diff[i]),
-        "moment_atom": i + 1,
+        "moment": moment[0],
+        "moment_atom": moment[1] + 1,
         "occupation": None,
         "occupation_atom": None,
     }
     for atom in ma:
-        x, y = np.array(ma[atom]), np.array(mb[atom])
-        if x.size == 0 or x.shape != y.shape:
+        x, y = _flat(ma[atom]), _flat(mb[atom])
+        if len(x) == 0 or len(x) != len(y):
             return None
-        d = float(np.abs(x - y).max())
-        if changes["occupation"] is None or d > changes["occupation"]:
-            changes.update(occupation=d, occupation_atom=int(atom))
+        occupation = _largest_change(x, y)
+        if occupation is None:
+            return None
+        if changes["occupation"] is None or occupation[0] > changes["occupation"]:
+            changes.update(occupation=occupation[0], occupation_atom=int(atom))
     return changes
 
 
