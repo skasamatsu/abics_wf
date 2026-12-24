@@ -63,6 +63,7 @@ from abics.applications.spin_quasi_anneal.model_setup import (
     ObserverParams,
 )
 from abics.applications.spin_quasi_anneal.params import SpinQAParams
+from abics.applications.spin_quasi_anneal.trial_log import SpinQAObserver
 from abics.applications.spin_quasi_anneal.config_params import (
     spinQA_config,
     DFTConfigParams,
@@ -266,6 +267,7 @@ def main_spinqa(params_root: MutableMapping):
         moveinout_distance=spinqa_params.moveinout_distance,
         perturb_species=spinqa_params.perturb_species,
         trial_weights=spinqa_params.trial_weights,
+        read_run_status=spinqa_params.log_trials,
     )
 
     logger.info("--Success.")
@@ -395,7 +397,14 @@ def main_spinqa(params_root: MutableMapping):
         Lreload = True
     else:
         Lreload = False
-    observer = DefaultObserver(comm, Lreload, params_observer, write_wave=True)
+    observer = SpinQAObserver(
+        comm,
+        Lreload,
+        params_observer,
+        write_wave=True,
+        log_trials=spinqa_params.log_trials,
+        keep_outputs=spinqa_params.keep_outputs,
+    )
                 
     
     if sampler_type == "RXMC":

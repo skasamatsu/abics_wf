@@ -166,6 +166,7 @@ class dft_spinQA(Model):
         moveinout_distance=0.5,
         perturb_species=None,
         trial_weights=None,
+        read_run_status=False,
     ):
         """
 
@@ -182,6 +183,8 @@ class dft_spinQA(Model):
         trial_weights: dict
             Relative weights of the trial types
             ("perturb", "moveinout", "spinflip")
+        read_run_status: bool
+            Summarize each finished solver run in last_run_status (for logging only)
         """
         self.matcher = StructureMatcher(primitive_cell=False, allow_subset=False)
         self.abinitio_run = abinitio_run
@@ -205,6 +208,25 @@ class dft_spinQA(Model):
         self.use_onsite_matrices = "spinflip" in self.trial_types
         self.moveinout_distance = moveinout_distance
         self.NNanalyzer = CutOffDictNN.from_preset("vesta_2019")
+        # For logging only; never used in the sampling itself
+        self.read_run_status = read_run_status
+        self.last_run_status = {}
+        self.last_trial = None
+
+    def _record_run_status(self, prep_step):
+        """
+        Read the summary of the solver run in ./output. Never raises: a problem
+        with the log must not stop or change the sampling.
+        """
+        self.last_run_status = {}
+        if not self.read_run_status or prep_step:
+            return
+        try:
+            self.last_run_status = self.abinitio_run.output.get_run_status(
+                os.path.join(os.getcwd(), "output")
+            )
+        except Exception as e:
+            logger.warning(f"LPR: could not read the status of the solver run: {e!r}")
 
     def internal_energy(self, config, prep_step=False, post_step=False):
         """
@@ -251,6 +273,7 @@ class dft_spinQA(Model):
         else:
             energy, structure, wavefunc = results
             occ_matrices = None
+        self._record_run_status(prep_step)
 
         config.structure_norel = structure0
         config.wavefunc0 = wavefunc0
@@ -369,6 +392,8 @@ class dft_spinQA(Model):
             if config.occ_matrices is None:
                 raise InputError("occ_matrices is not set in config")
             matrix_atom_index = rand.choice(range(config.occ_matrices.num_atoms))
+            # atom to report in the log
+            perturb_site = config.occ_matrices.atom_start - 1 + matrix_atom_index
             logger.info("LPR: OCCMATRIX control run with atom id: %s", matrix_atom_index)
             # Initial run with OCCMATRIX control
             occ_mat_ctrl_run = self._calc_energy_occmatctrl(config, matrix_atom_index, prep_step, post_step)
@@ -389,6 +414,14 @@ class dft_spinQA(Model):
                 # don't worry about prep/post mode
                 new_internal_energy = self._calc_energy(config, prep_step=False, post_step=False)
         new_energy = new_internal_energy
+        self.last_trial = {
+            "trial_type": str(trial_type),
+            "atom": int(perturb_site) + 1,
+            "species": structure0.sites[perturb_site].species_string,
+            "energy_before": float(e0),
+            "energy_trial": float(new_energy),
+            "accepted": False,  # set to True by newconfig()
+        }
         # return old structure
         structure = config.structure
         structure_norel = config.structure_norel
@@ -429,6 +462,8 @@ class dft_spinQA(Model):
             config.energy,
             config.internal_energy,
         ) = dconfig
+        if self.last_trial is not None:
+            self.last_trial["accepted"] = True
         return config
 
 

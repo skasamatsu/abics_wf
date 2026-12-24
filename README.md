@@ -188,6 +188,38 @@ In each replica directory (`0/`, `1/`, ...):
 | `structure_norel.N.vasp` | Perturbed structure before relaxation at step N |
 | `WAVECAR.N` | Wave function at step N |
 | `minE.vasp` | Structure (before relaxation) of the lowest-energy step so far |
+| `trials.csv` | One line per trial, if `trials = true` (see "Log of the trials") |
+| `trials/FILE.N.gz` | Files listed in `keep_outputs`, of every trial N |
+
+### Log of the trials
+
+`obs.dat` holds the energy of the current state, so a rejected trial leaves no
+trace of its energy. The following optional table records every trial. Both
+settings are off by default, and neither affects the sampling.
+
+```toml
+[sampling.spinQA.log]
+trials = true                          # write <replica>/trials.csv
+keep_outputs = ["OUTCAR", "OSZICAR"]   # keep these files of every trial (gzip)
+```
+
+Columns of `trials.csv` (an empty field means "not available"):
+
+| Column | Contents |
+|---|---|
+| `step` | Step number, as in `obs.dat` |
+| `trial_type`, `atom`, `species` | Type of the move and its target atom (position in POSCAR, from 1); `initial` for step 0 |
+| `energy_before`, `energy_trial` | Energies (eV) compared in the Metropolis test |
+| `accepted` | 1 or 0 |
+| `run_status` | `ionic_converged`, `ended` (normal end without ionic convergence) or `incomplete` (no normal end: crashed or killed) |
+| `ionic_steps`, `scf_steps` | Numbers of steps of the VASP run |
+| `nelm_hits` | Ionic steps whose SCF cycle used all `NELM` steps |
+| `max_electron_error` | Largest deviation of the number of electrons from `NELECT` in any SCF step |
+| `bad_scf_steps` | Number of SCF steps where it is larger than 0.0005 |
+| `last_scf_bad` | 1 if this happened in the last SCF step of an ionic step, so that its forces are suspect |
+
+The status is only recorded: as before, a trial whose VASP run did not converge
+or end normally is still judged by its last energy.
 
 ## Relation to upstream abICS
 

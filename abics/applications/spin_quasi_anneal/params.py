@@ -30,6 +30,9 @@ class SpinQAParams:
         self.moveinout_distance = 0.5
         self.perturb_species = list(DEFAULT_PERTURB_SPECIES)
         self.trial_weights = dict(DEFAULT_TRIAL_WEIGHTS)
+        # [sampling.spinQA.log]: both off by default
+        self.log_trials = False
+        self.keep_outputs = []
 
     @classmethod
     def from_dict(cls, d):
@@ -46,6 +49,7 @@ class SpinQAParams:
             "moveinout_distance",
             "perturb_species",
             "trial_weights",
+            "log",
         }
         unknown = set(d) - known
         if unknown:
@@ -89,6 +93,27 @@ class SpinQAParams:
                 raise InputError('"trial_weights" must have a positive total')
             params.trial_weights = weights
 
+        if "log" in d:
+            log = d["log"]
+            if not isinstance(log, dict):
+                raise InputError('"log" must be a table')
+            bad = set(log) - {"trials", "keep_outputs"}
+            if bad:
+                raise InputError(
+                    f"Unknown key(s) in [sampling.spinQA.log]: {sorted(bad)}"
+                )
+            trials = log.get("trials", False)
+            if not isinstance(trials, bool):
+                raise InputError('"trials" must be true or false')
+            keep = log.get("keep_outputs", [])
+            if not isinstance(keep, list) or not all(
+                isinstance(s, str) and s not in ("", ".", "..") and "/" not in s
+                for s in keep
+            ):
+                raise InputError('"keep_outputs" must be a list of file names')
+            params.log_trials = trials
+            params.keep_outputs = list(keep)
+
         return params
 
     def __repr__(self):
@@ -96,5 +121,7 @@ class SpinQAParams:
             f"SpinQAParams(perturb_distance={self.perturb_distance}, "
             f"moveinout_distance={self.moveinout_distance}, "
             f"perturb_species={self.perturb_species}, "
-            f"trial_weights={self.trial_weights})"
+            f"trial_weights={self.trial_weights}, "
+            f"log_trials={self.log_trials}, "
+            f"keep_outputs={self.keep_outputs})"
         )

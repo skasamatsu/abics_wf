@@ -57,6 +57,94 @@ class Wavefunc:
         with open(fname, "wb") as fi:
             fi.write(self.wave_str)
 
+# SCF steps whose electron count is off by more than this are reported as bad
+ELECTRON_TOL = 5.0e-4
+
+
+def read_run_status(workdir, electron_tol=ELECTRON_TOL):
+    """
+    Summarize how a VASP run went. Only reads OSZICAR and OUTCAR.
+
+    Parameters
+    ----------
+    workdir : str
+        Path to the working directory.
+    electron_tol : float
+        Largest accepted |number of electrons - NELECT| of an SCF step
+
+    Returns
+    -------
+    status : dict
+        run_status: "ionic_converged", "ended" (finished without reaching the
+            ionic convergence criterion) or "incomplete" (no normal end:
+            crashed or killed)
+        ionic_steps, scf_steps: numbers of steps
+        nelm_hits: finished ionic steps whose SCF cycle used all NELM steps
+        max_electron_error: largest |number of electrons - NELECT| (None: not found)
+        bad_scf_steps: number of SCF steps above electron_tol
+        last_scf_bad: whether the last SCF step of an ionic step was one of them,
+            so that its energy and forces are suspect
+    """
+    ended = converged = last_scf_bad = bad = False
+    nelect = nelm = max_error = None
+    bad_steps = 0
+    with open(os.path.join(workdir, "OUTCAR"), "rb") as fi:
+        for line in fi:
+            if b"number of electron" in line and line.startswith(b" number of electron"):
+                if nelect is None:
+                    continue
+                try:
+                    error = abs(float(line.split()[3]) - nelect)
+                except (IndexError, ValueError):  # e.g. "****"
+                    error = float("inf")
+                if not error < float("inf"):  # also NaN
+                    error = float("inf")
+                max_error = error if max_error is None else max(max_error, error)
+                if error > electron_tol and not bad:
+                    bad_steps += 1
+                bad = bad or error > electron_tol
+            elif b"Iteration" in line:  # a new SCF step
+                bad = False
+            elif b"total drift" in line:  # forces of an ionic step
+                last_scf_bad = last_scf_bad or bad
+            elif nelect is None and b"NELECT =" in line:
+                nelect = float(line.split()[2])
+            elif nelm is None and line.startswith(b"   NELM   ="):
+                nelm = int(line.split(b"=")[1].split(b";")[0])
+            elif b"reached required accuracy" in line:
+                converged = True
+            elif b"General timing" in line:
+                ended = True
+
+    ionic_steps = scf_steps = nelm_hits = n = 0
+    with open(os.path.join(workdir, "OSZICAR"), "r", errors="replace") as fi:
+        for line in fi:
+            if re.match(r"[A-Z]+: ", line):
+                n += 1
+                scf_steps += 1
+            elif "F=" in line:
+                ionic_steps += 1
+                if nelm is not None and n >= nelm:
+                    nelm_hits += 1
+                n = 0
+
+    if not ended:
+        run_status = "incomplete"
+    elif converged:
+        run_status = "ionic_converged"
+    else:
+        run_status = "ended"
+    return {
+        "run_status": run_status,
+        "ionic_steps": ionic_steps,
+        "scf_steps": scf_steps,
+        "nelm_hits": nelm_hits,
+        "max_electron_error": max_error,
+        "bad_scf_steps": bad_steps,
+        "last_scf_bad": last_scf_bad,
+    }
+
+
 class OnsiteMatrices:
     """
     Onsite density matrix object
@@ -495,6 +583,12 @@ class VASPSolver(SolverBase):
             if return_onsite_matrices:
                 results.append(OnsiteMatrices.from_outcar(os.path.join(workdir, "OUTCAR")))
             return Phys(*results)
+
+        def get_run_status(self, workdir):
+            """
+            Summarize how the VASP run in workdir went (see read_run_status)
+            """
+            return read_run_status(workdir)
 
     def solver_run_schemes(self):
         return ("mpi_spawn_ready",)
