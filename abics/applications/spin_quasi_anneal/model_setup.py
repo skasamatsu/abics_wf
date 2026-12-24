@@ -150,8 +150,61 @@ def perturb_structure(st: Structure, distance: float) -> None:
 
 
 DEFAULT_PERTURB_SPECIES = ("Ni", "Mn", "Co", "Fe", "Ti", "Nb")
-# spinflip needs a VASP build with occupation matrix control, so it is off by default
-DEFAULT_TRIAL_WEIGHTS = {"perturb": 1.0, "moveinout": 1.0, "spinflip": 0.0}
+# spinflip and setstate need a VASP build with occupation matrix control, so they are
+# off by default
+DEFAULT_TRIAL_WEIGHTS = {"perturb": 1.0, "moveinout": 1.0, "spinflip": 0.0, "setstate": 0.0}
+
+
+def state_candidates(pool, current, same_tol, spin="random"):
+    """
+    Occupation matrices that a "setstate" trial may impose on one atom
+
+    Parameters
+    ----------
+    pool: list of (label, matrices)
+        Preset states of the species; matrices is [majority spin, minority spin]
+    current: array_like or None
+        Present matrices of the atom, [spin 1, spin 2]
+    same_tol: float
+        A preset is left out if no element differs from the present matrices by more
+        than this (the measure used to recognize unchanged trials)
+    spin: str
+        "random": the majority spin may be either spin component;
+        "keep": it is the present majority spin component
+
+    Returns
+    -------
+    candidates: list of (label, majority spin component (1 or 2), [spin 1, spin 2])
+    """
+    current = None if current is None else np.asarray(current, dtype=float)
+    orientations = (1, 2)
+    if spin == "keep" and current is not None:
+        orientations = (1,) if np.trace(current[0]) >= np.trace(current[1]) else (2,)
+    candidates = []
+    for label, matrices in pool:
+        matrices = np.asarray(matrices, dtype=float)
+        for majority in orientations:
+            m = matrices if majority == 1 else matrices[::-1]
+            if current is not None:
+                if m.shape != current.shape:
+                    continue
+                if np.abs(m - current).max() <= same_tol:
+                    continue
+            candidates.append((label, majority, m))
+    return candidates
+
+
+def nearest_state(pool, matrices):
+    """(label, majority spin component, largest element difference) of the preset
+    closest to matrices; None if there is none of the same size"""
+    best = None
+    for label, majority, m in state_candidates(pool, None, 0.0):
+        if m.shape != np.shape(matrices):
+            continue
+        diff = float(np.abs(m - np.asarray(matrices, dtype=float)).max())
+        if best is None or diff < best[2]:
+            best = (label, majority, diff)
+    return best
 
 
 class dft_spinQA(Model):
@@ -170,6 +223,10 @@ class dft_spinQA(Model):
         trial_weights=None,
         read_run_status=False,
         reject_unchanged=None,
+        occupation_pool=None,
+        constrained_algo="Normal",
+        release_algo="Normal",
+        constrained_incar=None,
     ):
         """
 
@@ -191,6 +248,10 @@ class dft_spinQA(Model):
         reject_unchanged: dict
             Reject trials whose charge/spin state is unchanged without completing
             their relaxation (moment_tol, occupation_tol, min_ionic_steps); None: off
+        occupation_pool: dict
+            Preset occupation matrices of the "setstate" trial step:
+            "states" ({species: [(label, [majority spin, minority spin]), ...]}),
+            "same_tol", "spin" (see state_candidates)
         """
         self.matcher = StructureMatcher(primitive_cell=False, allow_subset=False)
         self.abinitio_run = abinitio_run
@@ -219,6 +280,20 @@ class dft_spinQA(Model):
         self.last_run_status = {}
         self.last_trial = None
         self.reject_unchanged = reject_unchanged
+        self.occupation_pool = occupation_pool
+        # ALGO of the two runs of a "spinflip" or "setstate" trial: with the occupation
+        # matrices imposed, and after the constraint is released
+        self.constrained_algo = constrained_algo
+        self.release_algo = release_algo
+        # INCAR tags of the run with the imposed matrices only (dict); others as in the base INCAR
+        self.constrained_incar = dict(constrained_incar or {})
+        if "setstate" in self.trial_types and not (occupation_pool or {}).get("states"):
+            raise InputError('"setstate" trials need [sampling.spinQA.occupation_pool]')
+        # The charge/spin state of each configuration is needed to recognize unchanged
+        # trials and to choose the matrices of a "setstate" trial
+        self.track_site_state = (
+            reject_unchanged is not None or "setstate" in self.trial_types
+        )
         self._new_site_state = None  # state found in the last solver run
 
     def _reference_for_watcher(self, config):
@@ -234,7 +309,7 @@ class dft_spinQA(Model):
 
     def _read_site_state(self):
         self._new_site_state = None
-        if self.reject_unchanged is None:
+        if not self.track_site_state:
             return
         try:
             self._new_site_state = unchanged.read_site_state(
@@ -279,7 +354,7 @@ class dft_spinQA(Model):
         """
         if config.internal_energy is None:
             config.internal_energy = self._calc_energy(config, prep_step, post_step)
-            if self.reject_unchanged is not None:
+            if self.track_site_state:
                 config.site_state = self._new_site_state
 
         return config.internal_energy
@@ -289,7 +364,17 @@ class dft_spinQA(Model):
             config.energy = self.internal_energy(config, prep_step, post_step)
         return config.energy
 
-    def _calc_energy(self, config, prep_step=False, post_step=False):
+    def _algo_next(self, algo, prep_step=False, post_step=False, constrained=False):
+        """ALGO (and the extra tags of a constrained run) of the next input written by the solver"""
+        solver_input = getattr(self.abinitio_run, "base_solver_input", None)
+        if solver_input is None or (post_step and not prep_step):
+            return
+        if algo:
+            solver_input.algo_once = algo
+        if constrained and self.constrained_incar:
+            solver_input.incar_once = dict(self.constrained_incar)
+
+    def _calc_energy(self, config, prep_step=False, post_step=False, algo=None):
         config.structure.sort(key=lambda site: site.species_string)
         structure = config.structure
         wavefunc = config.wavefunc
@@ -297,6 +382,7 @@ class dft_spinQA(Model):
         structure0 = structure
         wavefunc0 = wavefunc
         occ_matrices0 = occ_matrices
+        self._algo_next(algo, prep_step, post_step)
         if prep_step:
             self._reference_for_watcher(config)
         results = self.abinitio_run.submit(
@@ -334,6 +420,7 @@ class dft_spinQA(Model):
         structure0 = structure
         wavefunc0 = wavefunc
         occ_matrices0 = occ_matrices
+        self._algo_next(self.constrained_algo, prep_step, post_step, constrained=True)
         energy, structure, wavefunc, occ_matrices = self.abinitio_run.submit(
             structure,
             os.path.join(os.getcwd(), "output"),
@@ -354,6 +441,79 @@ class dft_spinQA(Model):
         config.wavefunc = wavefunc
         config.occ_matrices = occ_matrices
         return np.float64(energy)
+
+    def _calc_constrained(self, config, atom, matrices, prep_step=False, post_step=False):
+        """
+        Relaxation with the occupation matrices of one atom (index in the structure)
+        fixed by occupation matrix control. Its energy is not used; the structure
+        and wave function are the start of the run without the constraint.
+        """
+        from abics.applications.latgas_abinitio_interface.vasp import OnsiteMatrices
+
+        config.structure.sort(key=lambda site: site.species_string)
+        output_dir = os.path.join(os.getcwd(), "output")
+        if prep_step:
+            # the state is changed on purpose here: nothing for the watcher to compare
+            unchanged.clear(output_dir)
+        occ_matrices = OnsiteMatrices(
+            [[np.asarray(m).tolist() for m in matrices]], atom_start=atom + 1
+        )
+        self._algo_next(self.constrained_algo, prep_step, post_step, constrained=True)
+        energy, structure, wavefunc = self.abinitio_run.submit(
+            config.structure,
+            output_dir,
+            prep_step,
+            post_step,
+            config.wavefunc,
+            return_wave=True,
+            occ_matrices=occ_matrices,
+            invert_spin=False,
+            matrix_atom_index=0,
+        )
+        config.structure = structure
+        config.wavefunc = wavefunc
+
+    def _choose_state(self, config):
+        """
+        Pick an atom and the preset occupation matrices to impose on it
+
+        Returns
+        -------
+        atom: int
+            Index in the structure
+        target: (label, majority spin component, [spin 1, spin 2])
+        before: (label, majority spin component, difference) or None
+            Preset closest to the present state of the atom
+        """
+        pool = self.occupation_pool
+        state = getattr(config, "site_state", None)
+        if state is None or not state.get("matrices"):
+            raise InputError(
+                '"setstate" trials need the onsite density matrices of the present '
+                "configuration (LDAUPRINT = 1 or 2 and LORBIT >= 10 in the INCAR)"
+            )
+        atoms = [
+            i
+            for i, site in enumerate(config.structure.sites)
+            if site.species_string in self.perturb_species
+            and site.species_string in pool["states"]
+            and str(i + 1) in state["matrices"]
+        ]
+        # Atoms are tried in random order until one has a preset that differs
+        # from its present state
+        for k in rand.permutation(len(atoms)):
+            atom = atoms[k]
+            presets = pool["states"][config.structure.sites[atom].species_string]
+            current = state["matrices"][str(atom + 1)]
+            candidates = state_candidates(presets, current, pool["same_tol"], pool["spin"])
+            if candidates:
+                target = candidates[rand.randint(len(candidates))]
+                return atom, target, nearest_state(presets, current)
+            logger.info(f"LPR: no preset state differs from that of atom {atom + 1}")
+        raise InputError(
+            '"setstate": no atom has a preset occupation matrix that differs from its '
+            "present state"
+        )
 
     def trialstep(self, config, energy_now, prep_step=False, post_step=False):
         """
@@ -397,6 +557,7 @@ class dft_spinQA(Model):
         perturb_site = rand.choice(candidates)
 
         trial_type = rand.choice(self.trial_types, p=self.trial_probs)
+        trial_info = {}
         if trial_type == "perturb":
             # Move it in a random direction
             logger.info("LPR: trial type is perturb")
@@ -427,7 +588,50 @@ class dft_spinQA(Model):
             #if prep_step:
             #    logger.info("LPR: Preparing input file for moveinout trialstep in repl_dir/output; the user is responsible for running the calculation")
             new_internal_energy = self._calc_energy(config, prep_step=prep_step, post_step=post_step)
-        
+
+        elif trial_type == "setstate":
+            # Impose preset occupation matrices on one atom, relax, then release the
+            # constraint and relax again
+            perturb_site, target, before = self._choose_state(config)
+            label, majority, matrices = target
+            logger.info(
+                f"LPR: trial type is setstate: atom {perturb_site + 1}, state {label!r}, "
+                f"majority spin component {majority}"
+            )
+            trial_info = {
+                "target_state": label,
+                "target_spin": int(majority),
+                "state_before": "" if before is None else before[0],
+            }
+            occmatrix = os.path.join(os.getcwd(), "output", "OCCMATRIX")
+            if prep_step or post_step:
+                # prep/post mode; the file OCCMATRIX tells which run was the last one
+                if prep_step or os.path.exists(occmatrix):
+                    self._calc_constrained(config, perturb_site, matrices, prep_step, post_step)
+                    # only reached after the constrained run: prepare the free one
+                    os.remove(occmatrix)
+                    logger.info("LPR: turn off OCCMATRIX control")
+                    new_internal_energy = self._calc_energy(config, prep_step=True, post_step=False, algo=self.release_algo)
+                else:
+                    new_internal_energy = self._calc_energy(config, prep_step=False, post_step=True)
+            else:
+                self._calc_constrained(config, perturb_site, matrices)
+                new_internal_energy = self._calc_energy(config, algo=self.release_algo)
+            new = self._new_site_state
+            if new is not None and str(perturb_site + 1) in new.get("matrices", {}):
+                final = new["matrices"][str(perturb_site + 1)]
+                presets = self.occupation_pool["states"][
+                    structure0.sites[perturb_site].species_string
+                ]
+                after = nearest_state(presets, final)
+                if after is not None:
+                    trial_info["state_after"] = after[0]
+                if np.shape(final) == np.shape(matrices):
+                    trial_info["target_reached"] = bool(
+                        np.abs(np.asarray(final) - matrices).max()
+                        <= self.occupation_pool["same_tol"]
+                    )
+
         else:
             # Pick a site from occ_matrices and flip its spin
             if config.occ_matrices is None:
@@ -445,7 +649,7 @@ class dft_spinQA(Model):
                     # Initial run has been completed; it's time to prep the calc. with OCCMATRIX control turned off
                     os.remove(os.path.join(os.getcwd(), "output", "OCCMATRIX"))
                     logger.info("LPR: turn off OCCMATRIX control")
-                    new_internal_energy = self._calc_energy(config, prep_step=True, post_step=False)
+                    new_internal_energy = self._calc_energy(config, prep_step=True, post_step=False, algo=self.release_algo)
                     #logger.info("done prep in trialstep")
                 else:
                     # The run without OCCMATRIX control has completed; postprocess it
@@ -453,7 +657,7 @@ class dft_spinQA(Model):
                     logger.info("LPR: done postprocess for OCCMATRIX control run")
             else:
                 # don't worry about prep/post mode
-                new_internal_energy = self._calc_energy(config, prep_step=False, post_step=False)
+                new_internal_energy = self._calc_energy(config, prep_step=False, post_step=False, algo=self.release_algo)
         new_energy = new_internal_energy
         self.last_trial = {
             "trial_type": str(trial_type),
@@ -464,6 +668,7 @@ class dft_spinQA(Model):
             "accepted": False,  # set to True by newconfig()
             "early_rejected": False,
         }
+        self.last_trial.update(trial_info)
         # return old structure
         structure = config.structure
         structure_norel = config.structure_norel
@@ -517,7 +722,7 @@ class dft_spinQA(Model):
             config.energy,
             config.internal_energy,
         ) = dconfig
-        if self.reject_unchanged is not None:
+        if self.track_site_state:
             config.site_state = self._new_site_state
         if self.last_trial is not None:
             self.last_trial["accepted"] = True

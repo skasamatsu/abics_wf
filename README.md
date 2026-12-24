@@ -39,6 +39,7 @@ minimum:
 | Displace the target atom in a random direction | Induce spin flips | `perturb` |
 | Move its neighbours towards it (compression) or away from it (decompression) | Induce electron localization or delocalization | `moveinout` |
 | Flip the spin of one site through occupation matrix control, then release the constraint | Direct spin flip | `spinflip` |
+| Impose a preset occupation matrix on one site through occupation matrix control, then release the constraint | Put the site into a chosen charge/spin state | `setstate` |
 
 Neighbours are found with pymatgen's `CutOffDictNN` using the VESTA bond
 cutoffs. The first two perturbations are the ones described in the paper; the
@@ -71,7 +72,7 @@ in the paper it is called LPR. They are the same thing.
   pymatgen and qe-tools. These are the same as for upstream abICS.
 - [VASP](https://www.vasp.at/) for the DFT+*U* calculations. LPR is
   implemented for the VASP interface only.
-- For the `spinflip` perturbation only: a VASP build with the occupation
+- For the `spinflip` and `setstate` perturbations only: a VASP build with the occupation
   matrix control patch (the `OCCEXT` tag and `OCCMATRIX` file).
 
 ## Installation
@@ -247,6 +248,49 @@ allow any process besides the MPI ranks.
   them for other systems.
 - It works with the RXMC sampler, a single `base_input_dir`, and without `spinflip`.
 
+### Setting a preset charge/spin state
+
+A `setstate` trial picks one atom of `perturb_species`, picks a state for it from a pool
+of preset onsite occupation matrices of its species, and runs two relaxations: one with
+these matrices imposed on the atom (occupation matrix control, `OCCEXT = 1`), then one
+without the constraint that starts from the structure and wave function of the first.
+Only the energy of the second enters the Metropolis test. States whose matrices differ
+from the present ones of the atom by at most `same_tol` in every element are not offered.
+
+```toml
+[sampling.spinQA]
+constrained_algo = "Normal"   # ALGO of the run with the matrices imposed (default)
+release_algo = "Normal"       # ALGO of the run after the constraint is released (default)
+
+[sampling.spinQA.trial_weights]
+setstate = 1.0
+
+[sampling.spinQA.occupation_pool]
+file = "pool.toml"    # the preset states
+same_tol = 0.3        # default
+spin = "random"       # default: either spin direction; "keep": as given in the file
+
+[sampling.spinQA.constrained_incar]   # optional: INCAR tags of the constrained run only
+IBRION = 3
+EDIFFG = -0.1
+```
+
+The pool file has one table per state, `majority` and `minority` being the matrices of
+the two spin components as VASP prints them (`LDAUPRINT = 1`):
+
+```toml
+[[Ni]]
+label = "Ni2+ S=1"
+majority = [[...], [...], [...], [...], [...]]
+minority = [[...], [...], [...], [...], [...]]
+```
+
+`constrained_algo`, `release_algo` and `constrained_incar` also apply to `spinflip`
+trials; all other runs use the base `INCAR` unchanged. `setstate` needs `ISPIN = 2`,
+`LORBIT >= 10` and `LDAUPRINT >= 1` in the base `INCAR`, and can be combined with the
+early rejection of unchanged trials (the constrained run is never stopped). In the run
+loop one `setstate` trial takes two rounds, and both runs carry the same trial number.
+
 ### Output
 
 In each replica directory (`0/`, `1/`, ...):
@@ -296,6 +340,9 @@ Columns of `trials.csv` (an empty field means "not available"):
 | `bad_scf_steps` | Number of SCF steps where it is larger than 0.0005 |
 | `last_scf_bad` | 1 if this happened in the last SCF step of an ionic step, so that its forces are suspect |
 | `early_rejected` | 1 if the trial was stopped because the state was unchanged (see "Rejecting unchanged trials early"); `energy_trial` is then the energy of the ionic step where this was found |
+| `target_state`, `target_spin` | `setstate` only: label of the imposed state and its majority spin component (1 or 2) |
+| `state_before`, `state_after` | `setstate` only: pool state nearest to the atom's matrices before the trial and after the free relaxation |
+| `target_reached` | `setstate` only: 1 if the final matrices are within `same_tol` of the imposed ones |
 
 The status is only recorded: as before, a trial whose VASP run did not converge
 or end normally is still judged by its last energy.

@@ -480,6 +480,15 @@ class VASPSolver(SolverBase):
             """
             if self.base_info is None:
                 raise AttributeError("Fail to set base_info.")
+            # ALGO for this input only, set by the caller (attribute algo_once); the
+            # value of the base INCAR is put back after writing
+            algo_once = getattr(self, "algo_once", None)
+            self.algo_once = None
+            algo_base = self.base_info.get("ALGO")
+            # other INCAR tags for this input only (attribute incar_once, a dict)
+            incar_once = getattr(self, "incar_once", None) or {}
+            self.incar_once = None
+            incar_base = {k: self.base_info.get(k) for k in incar_once}
             if self.occ_matrices is not None:
                 # Write onsite matrix to OCCMATRIX
                 OCCMATRIX_path = os.path.join(output_dir, "OCCMATRIX")
@@ -489,7 +498,8 @@ class VASPSolver(SolverBase):
                 self.base_info.update({"OCCEXT": 1})
                 #print("OCCEXT1")
                 # We've found that ALGO=Damped works best for occupation matrix control
-                self.base_info.update({"ALGO": "Damp"})
+                if algo_once is None:
+                    self.base_info.update({"ALGO": "Damp"})
             elif "OCCEXT" in self.base_info:
                 # reset a flag left by an earlier step; leave plain inputs untouched
                 self.base_info.update({"OCCEXT": 0})
@@ -505,7 +515,20 @@ class VASPSolver(SolverBase):
                     )
                 self.base_info.update({"ISTART": 1})
 
+            if algo_once is not None:
+                self.base_info.update({"ALGO": algo_once})
+            self.base_info.update(incar_once)
             self.base_vasp_input.write_input(output_dir=output_dir)
+            for k, v in incar_base.items():
+                if v is None:
+                    self.base_info.pop(k, None)
+                else:
+                    self.base_info.update({k: v})
+            if algo_once is not None:
+                if algo_base is None:
+                    self.base_info.pop("ALGO", None)
+                else:
+                    self.base_info.update({"ALGO": algo_base})
 
             if self.wavefunc is not None:
                 with open(os.path.join(output_dir, "WAVECAR"), 'wb') as fi:

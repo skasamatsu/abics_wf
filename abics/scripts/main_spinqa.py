@@ -290,6 +290,22 @@ def main_spinqa(params_root: MutableMapping):
                 "LPR: LDAUPRINT is 0, so unchanged trials are recognized by the site "
                 "moments only, without the onsite density matrices"
             )
+    if spinqa_params.trial_weights["setstate"] > 0.0:
+        if dftparams.solver != "vasp":
+            raise InputError('"setstate" trials are available only for the VASP solver')
+        if len(dftparams.base_input_dir) != 1:
+            raise InputError('"setstate" trials need a single base_input_dir')
+        incar = Incar.from_file(os.path.join(dftparams.base_input_dir[0], "INCAR"))
+        if (
+            int(incar.get("ISPIN", 1)) != 2
+            or int(incar.get("LORBIT", 0)) < 10
+            or int(incar.get("LDAUPRINT", 0)) < 1
+        ):
+            raise InputError(
+                '"setstate" trials read the onsite density matrices of each '
+                "configuration: ISPIN = 2, LORBIT >= 10 and LDAUPRINT = 1 or 2 are "
+                "needed in the INCAR"
+            )
     model = dft_spinQA(
         energy_calculator,
         perturb_distance=spinqa_params.perturb_distance,
@@ -298,6 +314,10 @@ def main_spinqa(params_root: MutableMapping):
         trial_weights=spinqa_params.trial_weights,
         read_run_status=spinqa_params.log_trials,
         reject_unchanged=spinqa_params.reject_unchanged,
+        occupation_pool=spinqa_params.occupation_pool,
+        constrained_algo=spinqa_params.constrained_algo,
+        release_algo=spinqa_params.release_algo,
+        constrained_incar=spinqa_params.constrained_incar,
     )
 
     logger.info("--Success.")

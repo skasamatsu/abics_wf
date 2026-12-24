@@ -11,7 +11,7 @@ def test_defaults():
     assert p.perturb_distance == 0.5
     assert p.moveinout_distance == 0.5
     assert p.perturb_species == ["Ni", "Mn", "Co", "Fe", "Ti", "Nb"]
-    assert p.trial_weights == {"perturb": 1.0, "moveinout": 1.0, "spinflip": 0.0}
+    assert p.trial_weights == {"perturb": 1.0, "moveinout": 1.0, "spinflip": 0.0, "setstate": 0.0}
 
 
 def test_override():
@@ -26,7 +26,7 @@ def test_override():
     assert p.perturb_distance == 0.1
     assert p.moveinout_distance == 0.2
     assert p.perturb_species == ["Ni"]
-    assert p.trial_weights == {"perturb": 2.0, "moveinout": 0.0, "spinflip": 1.0}
+    assert p.trial_weights == {"perturb": 2.0, "moveinout": 0.0, "spinflip": 1.0, "setstate": 0.0}
     m = dft_spinQA(
         None,
         p.perturb_distance,

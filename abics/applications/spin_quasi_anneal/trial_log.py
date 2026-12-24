@@ -53,6 +53,12 @@ class SpinQAObserver(DefaultObserver):
         "bad_scf_steps",
         "last_scf_bad",
         "early_rejected",
+        # "setstate" trials only
+        "target_state",
+        "target_spin",
+        "state_before",
+        "state_after",
+        "target_reached",
     )
 
     def __init__(
