@@ -152,8 +152,6 @@ def set_initial_state(config, init_dir, base_input_dir, read_wavefunc=True):
         )
 
     incar = Incar.from_file(os.path.join(base_input_dir, "INCAR"))
-    if incar.get("ISTART", 1) == 0:
-        raise InputError("init_dir: ISTART = 0 in the INCAR would ignore the WAVECAR")
     init_incar = os.path.join(init_dir, "INCAR")
     if os.path.isfile(init_incar):
         if Incar.from_file(init_incar).get("MAGMOM") != incar.get("MAGMOM"):

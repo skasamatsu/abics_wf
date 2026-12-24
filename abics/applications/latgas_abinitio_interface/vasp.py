@@ -495,6 +495,16 @@ class VASPSolver(SolverBase):
                 self.base_info.update({"OCCEXT": 0})
                 #print("OCCEXT0")
 
+            if self.wavefunc is not None and self.base_info.get("ISTART") not in (1, 2, 3):
+                # otherwise VASP may ignore the WAVECAR written below
+                if "ISTART" in self.base_info:
+                    logger.warning(
+                        "ISTART = {} in the INCAR is changed to 1 to read the WAVECAR".format(
+                            self.base_info["ISTART"]
+                        )
+                    )
+                self.base_info.update({"ISTART": 1})
+
             self.base_vasp_input.write_input(output_dir=output_dir)
 
             if self.wavefunc is not None:

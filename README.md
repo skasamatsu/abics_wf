@@ -193,7 +193,8 @@ start is used for all replicas. `init_dir` is read only until step 0 is finished
 
 - The cell and composition must agree with `[config]`, with the atoms of each
   species in the same order.
-- `ISTART` in `baseinput/INCAR` must not be 0.
+- Whenever abICS writes a `WAVECAR` (also for the later steps), it makes sure that
+  the `INCAR` tells VASP to read it: `ISTART` is set to 1 if it is missing or 0.
 - `MAGMOM` is taken from `baseinput/INCAR` as always; abICS prints a warning if it
   differs from the `INCAR` in `init_dir`.
 

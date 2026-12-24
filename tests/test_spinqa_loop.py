@@ -10,6 +10,7 @@ import os
 import numpy as np
 import pytest
 from pymatgen.core import Structure
+from pymatgen.io.vasp.inputs import Incar
 
 from abics.applications.latgas_abinitio_interface.vasp import read_run_status
 from abics.exception import InputError
@@ -302,7 +303,6 @@ def test_init_dir_same_as_copying(tmp_path, monkeypatch):
         ({"wavecar": b""}, None, "WAVECAR is missing or empty"),
         ({"species": ("Ni", "S")}, None, "composition"),
         ({"cell": L + 0.1}, None, "cell"),
-        ({}, "ISTART = 0\n", "ISTART"),
         (None, None, "CONTCAR is missing or empty"),
     ],
 )
@@ -314,6 +314,45 @@ def test_init_dir_errors(tmp_path, monkeypatch, init, incar, message):
     with pytest.raises(InputError, match=message):
         main_spinqa(make_params(init_dir="init"))
     assert not os.path.exists("0")  # nothing has been written
+
+
+@pytest.mark.parametrize(
+    "incar, first, later, warns",
+    [
+        ("NELM = 5\n", None, 1, False),
+        ("ISTART = 0\n", 0, 1, True),
+        ("ISTART = 1\n", 1, 1, False),
+        ("ISTART = 2\n", 2, 2, False),
+    ],
+)
+def test_istart(tmp_path, monkeypatch, caplog, incar, first, later, warns):
+    """ISTART makes VASP read the WAVECAR whenever abICS writes one"""
+    monkeypatch.chdir(tmp_path)
+    make_baseinput(incar)
+    caplog.set_level("WARNING", logger="main")
+
+    def istart():
+        return Incar.from_file("0/output/INCAR").get("ISTART")
+
+    params = make_params()
+    abics(params)  # step 0 has no wave function
+    assert not os.path.exists("0/output/WAVECAR")
+    assert istart() == first
+    assert "ISTART" not in caplog.text
+    for _ in range(3):
+        mock_vasp("0/output")
+        abics(params)
+        assert istart() == later
+    assert ("ISTART" in caplog.text) == warns
+
+
+def test_istart_init_dir(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    make_baseinput("ISTART = 0\n")
+    make_init_dir()
+    abics(make_params(init_dir="init"))
+    assert Incar.from_file("0/output/INCAR")["ISTART"] == 1
+    assert read("0/output/WAVECAR") == b"init-wave"
 
 
 def test_init_dir_warnings(tmp_path, monkeypatch, caplog):
