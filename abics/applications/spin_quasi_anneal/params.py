@@ -34,9 +34,10 @@ class SpinQAParams:
         self.init_dir = None
         # [sampling.spinQA.reject_unchanged]; None: off
         self.reject_unchanged = None
-        # [sampling.spinQA.log]: both off by default
+        # [sampling.spinQA.log]: all off by default
         self.log_trials = False
         self.keep_outputs = []
+        self.link_wavecar = False
 
     @classmethod
     def from_dict(cls, d):
@@ -116,7 +117,7 @@ class SpinQAParams:
             log = d["log"]
             if not isinstance(log, dict):
                 raise InputError('"log" must be a table')
-            bad = set(log) - {"trials", "keep_outputs"}
+            bad = set(log) - {"trials", "keep_outputs", "link_wavecar"}
             if bad:
                 raise InputError(
                     f"Unknown key(s) in [sampling.spinQA.log]: {sorted(bad)}"
@@ -130,6 +131,10 @@ class SpinQAParams:
                 for s in keep
             ):
                 raise InputError('"keep_outputs" must be a list of file names')
+            link = log.get("link_wavecar", False)
+            if not isinstance(link, bool):
+                raise InputError('"link_wavecar" must be true or false')
+            params.link_wavecar = link
             params.log_trials = trials
             params.keep_outputs = list(keep)
 
@@ -167,5 +172,6 @@ class SpinQAParams:
             f"init_dir={self.init_dir!r}, "
             f"reject_unchanged={self.reject_unchanged}, "
             f"log_trials={self.log_trials}, "
-            f"keep_outputs={self.keep_outputs})"
+            f"keep_outputs={self.keep_outputs}, "
+            f"link_wavecar={self.link_wavecar})"
         )

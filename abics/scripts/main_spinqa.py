@@ -442,6 +442,7 @@ def main_spinqa(params_root: MutableMapping):
         write_wave=True,
         log_trials=spinqa_params.log_trials,
         keep_outputs=spinqa_params.keep_outputs,
+        link_wavecar=spinqa_params.link_wavecar,
     )
                 
     

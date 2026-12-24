@@ -33,6 +33,8 @@ class SpinQAObserver(DefaultObserver):
     DefaultObserver that can also write one line per trial to trials.csv and keep
     compressed copies of solver output files in trials/ (both in the replica
     directory). It only reads the state of the calculation and draws no random numbers.
+    With link_wavecar, WAVECAR.N is a symbolic link to the WAVECAR of an earlier step
+    if the wave function has not changed since then (rejected trial).
     """
 
     columns = (
@@ -53,13 +55,24 @@ class SpinQAObserver(DefaultObserver):
         "early_rejected",
     )
 
-    def __init__(self, *args, log_trials=False, keep_outputs=(), **kwargs):
+    def __init__(
+        self, *args, log_trials=False, keep_outputs=(), link_wavecar=False, **kwargs
+    ):
         super().__init__(*args, **kwargs)
+        self.link_wavecar = link_wavecar
         self.log_trials = log_trials
         self.keep_outputs = list(keep_outputs)
 
     def writefile(self, calc_state) -> None:
-        super().writefile(calc_state)
+        if self.link_wavecar and self.write_wave:
+            self.write_wave = False  # written below instead
+            try:
+                super().writefile(calc_state)
+            finally:
+                self.write_wave = True
+            self._write_wavecar(calc_state.config.wavefunc)
+        else:
+            super().writefile(calc_state)
         # A problem with the log (full disk, ...) must not stop the sampling
         try:
             if self.log_trials:
@@ -68,6 +81,25 @@ class SpinQAObserver(DefaultObserver):
                 self._keep(name)
         except Exception as e:
             logger.warning(f"LPR: could not write the trial log: {e!r}")
+
+    def _write_wavecar(self, wavefunc):
+        name = f"WAVECAR.{self.lprintcount}"
+        previous = f"WAVECAR.{self.lprintcount - 1}"
+        # A link left by an interrupted run must not be written through
+        if os.path.lexists(name):
+            os.remove(name)
+        try:
+            same = os.path.getsize(previous) == len(wavefunc.wave_str)
+            if same:
+                with open(previous, "rb") as f:
+                    same = f.read() == wavefunc.wave_str
+        except OSError:  # no previous file, or a broken link
+            same = False
+        if same:
+            # relative link to the file itself, not to another link
+            os.symlink(os.path.basename(os.path.realpath(previous)), name)
+        else:
+            wavefunc.to_file(name)
 
     def _write_trial(self, calc_state):
         model = calc_state.model

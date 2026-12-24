@@ -13,6 +13,7 @@ from pymatgen.core import Structure
 from pymatgen.io.vasp.inputs import Incar
 
 from abics.applications.latgas_abinitio_interface.vasp import read_run_status
+from abics.applications.spin_quasi_anneal.params import SpinQAParams
 from abics.exception import InputError
 from abics.scripts.main_spinqa import main_spinqa
 
@@ -128,6 +129,48 @@ def run_loop(params, nsteps):
 def read(fname):
     with open(fname, "rb") as f:
         return f.read()
+
+
+def test_link_wavecar(tmp_path, monkeypatch):
+    """WAVECAR.N of an unchanged state is a link, and nothing else changes"""
+    nsteps = 12
+    for name, log in (("copy", {}), ("link", {"link_wavecar": True})):
+        (tmp_path / name).mkdir()
+        monkeypatch.chdir(tmp_path / name)
+        make_baseinput()
+        run_loop(make_params(log=log), nsteps)
+    os.chdir(tmp_path)
+    energy = [float(l.split()[-1]) for l in open("link/0/obs.dat") if l[0] != "#"]
+    links = 0
+    for n in range(nsteps):
+        f = f"link/0/WAVECAR.{n}"
+        assert read(f) == read(f"copy/0/WAVECAR.{n}")
+        assert not os.path.islink(f"copy/0/WAVECAR.{n}")
+        if n == 0 or energy[n] != energy[n - 1]:  # initial or accepted
+            assert not os.path.islink(f)
+        else:
+            links += 1
+            target = os.readlink(f)
+            assert "/" not in target and not os.path.islink(f"link/0/{target}")
+    assert 0 < links < nsteps - 1
+    for f in ("obs.dat", "rand_state.pickle", "output/POSCAR", "output/WAVECAR"):
+        assert read(f"link/0/{f}") == read(f"copy/0/{f}")
+    # a link left for the next step (interrupted run) is replaced, not written through
+    os.chdir("link")
+    before = read("0/WAVECAR.0")
+    for n in range(nsteps, nsteps + 30):
+        os.symlink("WAVECAR.0", f"0/WAVECAR.{n}")
+    while True:
+        e = mock_vasp("0/output")
+        abics(make_params(log={"link_wavecar": True}))
+        n = sum(1 for l in open("0/obs.dat") if l[0] != "#") - 1
+        acc = [float(l.split()[-1]) for l in open("0/obs.dat") if l[0] != "#"]
+        if acc[-1] != acc[-2]:
+            break
+    assert read("0/WAVECAR.0") == before
+    assert not os.path.islink(f"0/WAVECAR.{n}")
+    with pytest.raises(InputError):
+        SpinQAParams.from_dict({"log": {"link_wavecar": 1}})
 
 
 def test_log(tmp_path, monkeypatch):

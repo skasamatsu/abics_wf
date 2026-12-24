@@ -264,14 +264,22 @@ In each replica directory (`0/`, `1/`, ...):
 ### Log of the trials
 
 `obs.dat` holds the energy of the current state, so a rejected trial leaves no
-trace of its energy. The following optional table records every trial. Both
-settings are off by default, and neither affects the sampling.
+trace of its energy. The following optional table records every trial. All
+settings are off by default, and none affects the sampling.
 
 ```toml
 [sampling.spinQA.log]
 trials = true                          # write <replica>/trials.csv
 keep_outputs = ["OUTCAR", "OSZICAR"]   # keep these files of every trial (gzip)
+link_wavecar = true                    # WAVECAR.N of an unchanged state is a link
 ```
+
+abICS writes the wave function of the current state as `<replica>/WAVECAR.N` after
+every step. After a rejected trial this is a copy of the previous file. With
+`link_wavecar = true`, `WAVECAR.N` is then a symbolic link to the file of the step
+where this wave function was first written (the contents are compared, byte by byte),
+so only accepted steps take disk space. Copy such a directory with a tool that keeps
+symbolic links (`rsync -a`, `cp -a`, `tar`).
 
 Columns of `trials.csv` (an empty field means "not available"):
 
