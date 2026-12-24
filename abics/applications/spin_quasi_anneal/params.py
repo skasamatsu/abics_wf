@@ -32,6 +32,8 @@ class SpinQAParams:
         self.trial_weights = dict(DEFAULT_TRIAL_WEIGHTS)
         # directory of a finished VASP run to start from (None: the [config] structure)
         self.init_dir = None
+        # [sampling.spinQA.reject_unchanged]; None: off
+        self.reject_unchanged = None
         # [sampling.spinQA.log]: both off by default
         self.log_trials = False
         self.keep_outputs = []
@@ -52,6 +54,7 @@ class SpinQAParams:
             "perturb_species",
             "trial_weights",
             "init_dir",
+            "reject_unchanged",
             "log",
         }
         unknown = set(d) - known
@@ -101,6 +104,14 @@ class SpinQAParams:
                 raise InputError('"init_dir" must be the name of a directory')
             params.init_dir = d["init_dir"]
 
+        if "reject_unchanged" in d:
+            params.reject_unchanged = cls._reject_unchanged(d["reject_unchanged"])
+            if (
+                params.reject_unchanged is not None
+                and params.trial_weights["spinflip"] > 0.0
+            ):
+                raise InputError('"reject_unchanged" cannot be used with "spinflip" trials')
+
         if "log" in d:
             log = d["log"]
             if not isinstance(log, dict):
@@ -124,6 +135,29 @@ class SpinQAParams:
 
         return params
 
+    @staticmethod
+    def _reject_unchanged(d):
+        name = "[sampling.spinQA.reject_unchanged]"
+        if not isinstance(d, dict):
+            raise InputError('"reject_unchanged" must be a table')
+        values = {"moment_tol": 0.2, "occupation_tol": 0.3, "min_ionic_steps": 1}
+        bad = set(d) - set(values) - {"enabled"}
+        if bad:
+            raise InputError(f"Unknown key(s) in {name}: {sorted(bad)}")
+        enabled = d.get("enabled", False)
+        if not isinstance(enabled, bool):
+            raise InputError(f'"enabled" in {name} must be true or false')
+        for key in ("moment_tol", "occupation_tol"):
+            val = d.get(key, values[key])
+            if isinstance(val, bool) or not isinstance(val, (int, float)) or not val > 0:
+                raise InputError(f'"{key}" in {name} must be a positive number')
+            values[key] = float(val)
+        val = d.get("min_ionic_steps", values["min_ionic_steps"])
+        if isinstance(val, bool) or not isinstance(val, int) or val < 1:
+            raise InputError(f'"min_ionic_steps" in {name} must be a positive integer')
+        values["min_ionic_steps"] = val
+        return values if enabled else None
+
     def __repr__(self):
         return (
             f"SpinQAParams(perturb_distance={self.perturb_distance}, "
@@ -131,6 +165,7 @@ class SpinQAParams:
             f"perturb_species={self.perturb_species}, "
             f"trial_weights={self.trial_weights}, "
             f"init_dir={self.init_dir!r}, "
+            f"reject_unchanged={self.reject_unchanged}, "
             f"log_trials={self.log_trials}, "
             f"keep_outputs={self.keep_outputs})"
         )

@@ -33,6 +33,7 @@ import datetime
 
 import numpy as np
 import scipy.constants as constants
+from pymatgen.io.vasp.inputs import Incar
 
 from abics.mc import CanonicalMonteCarlo, WeightedCanonicalMonteCarlo, RandomSampling
 from abics.observer import ObserverParams
@@ -271,6 +272,24 @@ def main_spinqa(params_root: MutableMapping):
                 "LPR: [sampling.solver] perturb is not 0, so step 0 will not start "
                 "exactly from the structure in init_dir"
             )
+    if spinqa_params.reject_unchanged is not None:
+        if dftparams.solver != "vasp":
+            raise InputError('"reject_unchanged" is available only for the VASP solver')
+        if sampler_type != "RXMC":
+            raise InputError('"reject_unchanged" is available only for the RXMC sampler')
+        if len(dftparams.base_input_dir) != 1:
+            raise InputError('"reject_unchanged" needs a single base_input_dir')
+        incar = Incar.from_file(os.path.join(dftparams.base_input_dir[0], "INCAR"))
+        if int(incar.get("LORBIT", 0)) < 10 or int(incar.get("ISPIN", 1)) != 2:
+            raise InputError(
+                '"reject_unchanged" compares site moments: ISPIN = 2 and LORBIT >= 10 '
+                "are needed in the INCAR"
+            )
+        if int(incar.get("LDAUPRINT", 0)) < 1:
+            logger.warning(
+                "LPR: LDAUPRINT is 0, so unchanged trials are recognized by the site "
+                "moments only, without the onsite density matrices"
+            )
     model = dft_spinQA(
         energy_calculator,
         perturb_distance=spinqa_params.perturb_distance,
@@ -278,6 +297,7 @@ def main_spinqa(params_root: MutableMapping):
         perturb_species=spinqa_params.perturb_species,
         trial_weights=spinqa_params.trial_weights,
         read_run_status=spinqa_params.log_trials,
+        reject_unchanged=spinqa_params.reject_unchanged,
     )
 
     logger.info("--Success.")

@@ -198,6 +198,42 @@ start is used for all replicas. `init_dir` is read only until step 0 is finished
 - `MAGMOM` is taken from `baseinput/INCAR` as always; abICS prints a warning if it
   differs from the `INCAR` in `init_dir`.
 
+### Rejecting unchanged trials early
+
+Many trials relax back to the state they started from. With the following option
+such a trial is stopped and rejected as soon as the charge/spin state after an ionic
+step is the same as in the current (last accepted) state. It is off by default.
+
+```toml
+[sampling.spinQA.reject_unchanged]
+enabled = true
+moment_tol = 0.2        # largest change of any site moment (Bohr magneton)
+occupation_tol = 0.3    # largest change of any onsite density matrix element
+min_ionic_steps = 1     # do not stop before this ionic step
+```
+
+VASP has to be run through `abics_spinqa_watch`, which follows the `OUTCAR` and stops
+VASP with a `STOPCAR`. In the run loop above, the VASP line becomes
+
+```bash
+abics_spinqa_watch $d mpiexec -np 32 vasp_std > $d/stdout.log
+```
+
+Without the option the command is just run, so this line can always be used.
+
+- A trial is stopped only if **all** sites are within both tolerances. The check is
+  repeated after every ionic step, so a state that changes and then comes back is also
+  recognized. A trial that is stopped is never accepted, whatever its energy.
+- The `INCAR` needs `ISPIN = 2` and `LORBIT >= 10` (site moments), and should have
+  `LDAUPRINT >= 1` (onsite density matrices; otherwise only the moments are compared).
+- The comparison is made before the relaxation is finished. A state that would have
+  changed only later, or a lower-energy *structure* with the same charge/spin state, is
+  missed. Increase `min_ionic_steps` or lower the tolerances to be more careful.
+- The tolerances were chosen from 16 unfinished relaxations of a Li-Ni-Mn-Co oxide
+  (0.5 angstrom moves of one metal atom, 0.3 angstrom moves of its neighbours); check
+  them for other systems.
+- It works with the RXMC sampler, a single `base_input_dir`, and without `spinflip`.
+
 ### Output
 
 In each replica directory (`0/`, `1/`, ...):
@@ -238,6 +274,7 @@ Columns of `trials.csv` (an empty field means "not available"):
 | `max_electron_error` | Largest deviation of the number of electrons from `NELECT` in any SCF step |
 | `bad_scf_steps` | Number of SCF steps where it is larger than 0.0005 |
 | `last_scf_bad` | 1 if this happened in the last SCF step of an ionic step, so that its forces are suspect |
+| `early_rejected` | 1 if the trial was stopped because the state was unchanged (see "Rejecting unchanged trials early"); `energy_trial` is then the energy of the unfinished relaxation |
 
 The status is only recorded: as before, a trial whose VASP run did not converge
 or end normally is still judged by its last energy.

@@ -50,6 +50,7 @@ class SpinQAObserver(DefaultObserver):
         "max_electron_error",
         "bad_scf_steps",
         "last_scf_bad",
+        "early_rejected",
     )
 
     def __init__(self, *args, log_trials=False, keep_outputs=(), **kwargs):

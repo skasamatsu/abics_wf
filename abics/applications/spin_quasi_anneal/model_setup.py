@@ -33,6 +33,8 @@ from abics.exception import InputError
 from abics.mc import Model
 from abics.util import read_vector, read_matrix, read_tensor
 
+from . import unchanged
+
 import logging
 logger = logging.getLogger("main")
 
@@ -167,6 +169,7 @@ class dft_spinQA(Model):
         perturb_species=None,
         trial_weights=None,
         read_run_status=False,
+        reject_unchanged=None,
     ):
         """
 
@@ -185,6 +188,9 @@ class dft_spinQA(Model):
             ("perturb", "moveinout", "spinflip")
         read_run_status: bool
             Summarize each finished solver run in last_run_status (for logging only)
+        reject_unchanged: dict
+            Reject trials whose charge/spin state is unchanged without completing
+            their relaxation (moment_tol, occupation_tol, min_ionic_steps); None: off
         """
         self.matcher = StructureMatcher(primitive_cell=False, allow_subset=False)
         self.abinitio_run = abinitio_run
@@ -212,6 +218,36 @@ class dft_spinQA(Model):
         self.read_run_status = read_run_status
         self.last_run_status = {}
         self.last_trial = None
+        self.reject_unchanged = reject_unchanged
+        self._new_site_state = None  # state found in the last solver run
+
+    def _reference_for_watcher(self, config):
+        """Tell abics_spinqa_watch which state the next run is to be compared with"""
+        output_dir = os.path.join(os.getcwd(), "output")
+        unchanged.clear(output_dir)
+        if self.reject_unchanged is None:
+            return
+        # getattr: calc.pickle can come from a version without site_state
+        state = getattr(config, "site_state", None)
+        if state is not None:
+            unchanged.write_reference(output_dir, state, **self.reject_unchanged)
+
+    def _read_site_state(self):
+        self._new_site_state = None
+        if self.reject_unchanged is None:
+            return
+        try:
+            self._new_site_state = unchanged.read_site_state(
+                os.path.join(os.getcwd(), "output", "OUTCAR")
+            )
+        except OSError as e:
+            logger.warning(f"LPR: could not read the charge/spin state: {e!r}")
+            return
+        if self._new_site_state is None:
+            logger.warning(
+                "LPR: no site moments in OUTCAR; if this state is accepted, unchanged "
+                "trials cannot be recognized (LORBIT >= 10 is needed)"
+            )
 
     def _record_run_status(self, prep_step):
         """
@@ -243,6 +279,8 @@ class dft_spinQA(Model):
         """
         if config.internal_energy is None:
             config.internal_energy = self._calc_energy(config, prep_step, post_step)
+            if self.reject_unchanged is not None:
+                config.site_state = self._new_site_state
 
         return config.internal_energy
 
@@ -259,6 +297,8 @@ class dft_spinQA(Model):
         structure0 = structure
         wavefunc0 = wavefunc
         occ_matrices0 = occ_matrices
+        if prep_step:
+            self._reference_for_watcher(config)
         results = self.abinitio_run.submit(
             structure,
             os.path.join(os.getcwd(), "output"),
@@ -274,6 +314,7 @@ class dft_spinQA(Model):
             energy, structure, wavefunc = results
             occ_matrices = None
         self._record_run_status(prep_step)
+        self._read_site_state()
 
         config.structure_norel = structure0
         config.wavefunc0 = wavefunc0
@@ -421,6 +462,7 @@ class dft_spinQA(Model):
             "energy_before": float(e0),
             "energy_trial": float(new_energy),
             "accepted": False,  # set to True by newconfig()
+            "early_rejected": False,
         }
         # return old structure
         structure = config.structure
@@ -436,6 +478,15 @@ class dft_spinQA(Model):
             dE = new_energy
         else:
             dE = new_energy - e0
+
+        if post_step:
+            found = unchanged.read_unchanged(os.path.join(os.getcwd(), "output"))
+            if found is not None:
+                # Not relaxed, so its energy means nothing: never accept it. The random
+                # number of the Metropolis test is still drawn.
+                logger.info(f"LPR: charge/spin state unchanged, trial rejected: {found}")
+                self.last_trial["early_rejected"] = True
+                dE = float("inf")
 
         return dconfig, dE
 
@@ -462,6 +513,8 @@ class dft_spinQA(Model):
             config.energy,
             config.internal_energy,
         ) = dconfig
+        if self.reject_unchanged is not None:
+            config.site_state = self._new_site_state
         if self.last_trial is not None:
             self.last_trial["accepted"] = True
         return config
