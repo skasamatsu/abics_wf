@@ -15,12 +15,13 @@ distance of the two sites.
 """
 from __future__ import annotations
 
-import itertools
 import json
 
 import numpy as np
 
 from abics.exception import InputError
+
+from .geometry import min_image_distances, shell_pairs
 
 
 class PairModel:
@@ -55,19 +56,7 @@ class PairModel:
 
     def set_geometry(self, lattice: np.ndarray, frac_coords: np.ndarray) -> None:
         """List the site pairs of each shell (minimum image) for sites at frac_coords in the cell lattice."""
-        d = frac_coords[:, None, :] - frac_coords[None, :, :]
-        d -= np.round(d)
-        # shortest periodic distance: in a non-orthogonal cell rounding the fractional difference is not
-        # enough, so the 27 neighbouring images are compared
-        dist = np.min(
-            [np.linalg.norm((d + np.array(t)) @ lattice, axis=-1) for t in itertools.product((-1, 0, 1), repeat=3)],
-            axis=0,
-        )
-        iu = np.triu_indices(len(frac_coords), 1)
-        self.pairs = []
-        for d0, tol in self.shells:
-            m = np.abs(dist[iu] - d0) <= tol
-            self.pairs.append((iu[0][m], iu[1][m]))
+        self.pairs = shell_pairs(min_image_distances(lattice, frac_coords), self.shells)
         self.nsites = len(frac_coords)
 
     def energy(self, s: np.ndarray) -> float:
