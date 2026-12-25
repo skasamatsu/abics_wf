@@ -41,6 +41,7 @@ abics_train = "abics.scripts.train:main"
 abics_postproc = "abics.scripts.postproc:main"
 abics_spinqa = "abics.scripts.main_spinqa:main"
 abics_spinqa_watch = "abics.applications.spin_quasi_anneal.unchanged:main"
+abics_charge_spin = "abics.scripts.main_charge_spin:main"
 abics_gen_aenet_input = "abics.scripts.gen_aenet_input:main"
 
 [tool.mypy]
